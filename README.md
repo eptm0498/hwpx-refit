@@ -33,10 +33,11 @@ Offline HWPX template tool for Korean worksheets. Reuse paragraph styles from a 
 ```sh
 python3 refit.py --template form.hwpx --out . examples/reading.txt
 python3 refit.py --template form.hwpx --out . a.hwpx b.txt
+python3 refit.py --template form.hwpx --check a.hwpx b.txt
 python3 -m unittest discover -s tests -v
 ```
 
-결과 폴더는 미리 만들어 둡니다. 일부 파일이 실패해도 다음 파일을 처리하며, 실패가 하나라도 있으면 종료 코드 1을 반환합니다.
+`--out`으로 저장할 때는 결과 폴더를 미리 만들어 둡니다. `--check`를 쓰면 실제 변환과 문단 대조를 메모리에서 실행하되 파일을 만들지 않습니다. 원본과 양식을 한꺼번에 점검할 수 있으며, 결과 폴더의 쓰기 권한과 한글 인쇄 모양은 검사하지 않습니다. 일부 파일이 실패해도 다음 파일을 처리하며, 실패가 하나라도 있으면 종료 코드 1을 반환합니다.
 
 ## 지원 범위와 검수
 

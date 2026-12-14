@@ -247,12 +247,11 @@ def fill(parts, lines):
     return name, expected
 
 
-def convert(template, source, destination):
-    template, source, destination = map(Path, (template, source, destination))
-    if template.suffix.lower() != ".hwpx" or destination.suffix.lower() != ".hwpx":
-        raise FormatError("양식과 결과 파일에는 .hwpx 확장자가 필요합니다.")
-    if destination.exists():
-        raise FileExistsError(f"기존 파일을 덮어쓰지 않습니다. 새 이름을 선택하세요. {destination.name}")
+def build_result(template, source):
+    """Run conversion and text verification in memory without writing a file."""
+    template, source = map(Path, (template, source))
+    if template.suffix.lower() != ".hwpx":
+        raise FormatError("양식 파일에는 .hwpx 확장자가 필요합니다.")
     lines = get_lines(source)
     parts = read_package(load(template))
     name, expected = fill(parts, lines)
@@ -266,6 +265,16 @@ def convert(template, source, destination):
     verified = read_package(result)
     if [plain(p) for p in paragraphs(xml(verified[name]))] != expected:
         raise FormatError("변환 전후의 문단 내용이나 순서가 다릅니다. 저장을 중단했습니다.")
+    return result, len(lines)
+
+
+def convert(template, source, destination):
+    destination = Path(destination)
+    if destination.suffix.lower() != ".hwpx":
+        raise FormatError("결과 파일에는 .hwpx 확장자가 필요합니다.")
+    if destination.exists():
+        raise FileExistsError(f"기존 파일을 덮어쓰지 않습니다. 새 이름을 선택하세요. {destination.name}")
+    result, count = build_result(template, source)
     with destination.open("xb") as f:
         try:
             f.write(result)
@@ -274,7 +283,7 @@ def convert(template, source, destination):
             f.close()
             destination.unlink(missing_ok=True)
             raise
-    return len(lines)
+    return count
 
 
 def batch(template, sources, output_dir):
@@ -283,6 +292,15 @@ def batch(template, sources, output_dir):
         try:
             count = convert(template, source, target)
             yield True, f"{target.name}   ·   {count}문단 대조 완료"
+        except (OSError, ValueError, RecursionError, OverflowError) as exc:
+            yield False, f"{source.name}   ·   {exc}"
+
+
+def check_batch(template, sources):
+    for source in sources:
+        try:
+            _, count = build_result(template, source)
+            yield True, f"{source.name}   ·   {count}문단 대조 완료 (저장 안 함)"
         except (OSError, ValueError, RecursionError, OverflowError) as exc:
             yield False, f"{source.name}   ·   {exc}"
 
@@ -356,13 +374,16 @@ def main():
         return 0
     parser = argparse.ArgumentParser(description="한글 양식에 원문 문단을 순서대로 옮깁니다.")
     parser.add_argument("--template", type=Path, required=True, help="표식이 있는 .hwpx 파일")
-    parser.add_argument("--out", type=Path, required=True, help="결과를 저장할 기존 폴더")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--out", type=Path, help="결과를 저장할 기존 폴더")
+    mode.add_argument("--check", action="store_true", help="파일을 저장하지 않고 변환 가능 여부와 문단 대조를 확인")
     parser.add_argument("sources", nargs="+", type=Path, help=".hwpx 또는 UTF-8 .txt")
     args = parser.parse_args()
-    if not args.out.is_dir():
+    if args.out is not None and not args.out.is_dir():
         parser.error("--out은 기존 폴더여야 합니다.")
     failed = False
-    for ok, message in batch(args.template, args.sources, args.out):
+    results = check_batch(args.template, args.sources) if args.check else batch(args.template, args.sources, args.out)
+    for ok, message in results:
         print(("OK" if ok else "ERROR"), message)
         failed |= not ok
     return int(failed)

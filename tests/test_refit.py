@@ -1,4 +1,7 @@
 """Small synthetic XML fixtures checking the transformer, not example user documents."""
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -113,6 +116,35 @@ class RefitTests(unittest.TestCase):
         bad.write_text(" ")
         results = list(r.batch(self.t, [bad, self.s, self.s], self.root))
         self.assertEqual([ok for ok, _ in results], [False, True, False])
+
+    def run_cli(self, *args):
+        return subprocess.run(
+            [sys.executable, str(Path(r.__file__).resolve()), *map(str, args)],
+            cwd=self.root, capture_output=True, text=True, encoding="utf-8",
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"}, check=False,
+        )
+
+    def test_cli_check_has_no_writes_and_continues_after_a_failure(self):
+        unsupported = self.root / "table.hwpx"
+        fixture(unsupported, para("표", extra="<p:tbl/>"))
+        originals = {p.name: p.read_bytes() for p in self.root.iterdir()}
+        result = self.run_cli("--template", self.t, "--check", unsupported, self.s)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ERROR table.hwpx", result.stdout)
+        self.assertIn("OK in.txt", result.stdout)
+        self.assertIn("5문단 대조 완료 (저장 안 함)", result.stdout)
+        self.assertEqual({p.name: p.read_bytes() for p in self.root.iterdir()}, originals)
+
+    def test_cli_check_validates_template_and_excludes_output_mode(self):
+        ok = self.run_cli("--template", self.t, "--check", self.s)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        conflict = self.run_cli("--template", self.t, "--check", "--out", self.root, self.s)
+        self.assertEqual(conflict.returncode, 2)
+        fixture(self.t, para("표식 없음"))
+        invalid = self.run_cli("--template", self.t, "--check", self.s)
+        self.assertEqual(invalid.returncode, 1)
+        self.assertIn("ERROR in.txt", invalid.stdout)
+        self.assertFalse((self.root / "in_refit.hwpx").exists())
 
 
 if __name__ == "__main__":
