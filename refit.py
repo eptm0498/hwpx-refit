@@ -1,0 +1,372 @@
+"""HWPX Refit — put plain paragraphs into a user-supplied Hancom template."""
+from __future__ import annotations
+
+import argparse
+import io
+import re
+import sys
+import zlib
+from pathlib import Path
+from xml.dom import Node, minidom
+from xml.parsers.expat import ExpatError
+from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
+
+HP = "http://www.hancom.co.kr/hwpml/2011/paragraph"
+HS = "http://www.hancom.co.kr/hwpml/2011/section"
+MIME = b"application/hwp+zip"
+BODY = "{{본문}}"
+MARKS = (BODY, "{{문항}}", "{{선지}}", "{{해설}}")
+SECTION = re.compile(r"Contents/section(\d+)\.xml")
+MAX_TOTAL = 64 * 1024 * 1024
+MAX_XML = 8 * 1024 * 1024
+MAX_ROWS = 20000
+
+
+class FormatError(ValueError):
+    """A document is malformed or would lose information during conversion."""
+
+
+def xml(raw):
+    if len(raw) > MAX_XML:
+        raise FormatError("XML 파일 하나는 8 MiB 이하여야 합니다.")
+    try:
+        decoded = raw.decode("utf-8-sig")
+        if "<!DOCTYPE" in decoded or "<!ENTITY" in decoded or "\0" in decoded:
+            raise FormatError("지원하지 않는 XML 선언입니다.")
+        return minidom.parseString(decoded)
+    except (UnicodeError, ExpatError, RecursionError) as exc:
+        raise FormatError("UTF-8 XML을 읽을 수 없습니다.") from exc
+
+
+def read_package(data):
+    """Read in memory, without extracting archive paths to disk."""
+    if len(data) > MAX_TOTAL:
+        raise FormatError("입력 파일은 64 MiB 이하여야 합니다.")
+    try:
+        with ZipFile(io.BytesIO(data)) as z:
+            names = z.namelist()
+            if len(names) > 2048 or len({s.casefold() for s in names}) != len(names):
+                raise FormatError("중복된 항목이 있거나 파일이 너무 많습니다.")
+            if sum(it.file_size for it in z.infolist()) > MAX_TOTAL:
+                raise FormatError("압축을 푼 문서는 64 MiB 이하여야 합니다.")
+            for item in z.infolist():
+                name = item.filename
+                if name.startswith("/") or "\\" in name or ":" in name or ".." in name.split("/"):
+                    raise FormatError("지원하지 않는 내부 파일 경로입니다.")
+                if item.flag_bits & 1 or name.lower().startswith(("scripts/", "history/", "meta-inf/signatures")):
+                    raise FormatError("암호·스크립트·변경 이력·서명이 있는 문서는 지원하지 않습니다.")
+            parts = {s: z.read(s) for s in names}
+    except (BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
+        raise FormatError("정상적인 HWPX 파일을 선택해 주세요.") from exc
+    if parts.get("mimetype", b"").strip() != MIME or not {
+        "Contents/header.xml", "Contents/content.hpf", "Contents/section0.xml"
+    }.issubset(parts):
+        raise FormatError("한글에서 HWPX 형식으로 다시 저장해 주세요.")
+    return parts
+
+
+def load(path):
+    if path.stat().st_size > MAX_TOTAL:
+        raise FormatError("입력 파일은 64 MiB 이하여야 합니다.")
+    return path.read_bytes()
+
+
+def sections(parts):
+    return sorted((s for s in parts if SECTION.fullmatch(s)),
+                  key=lambda s: int(SECTION.fullmatch(s).group(1)))
+
+
+def elements(node):
+    return [c for c in node.childNodes if c.nodeType == Node.ELEMENT_NODE]
+
+
+def is_hp(node, name):
+    return node.namespaceURI == HP and node.localName == name
+
+
+def paragraphs(doc):
+    root = doc.documentElement
+    if root.namespaceURI != HS or root.localName != "sec":
+        raise FormatError("한글 구역 형식을 확인해 주세요.")
+    result = elements(root)
+    if any(not is_hp(p, "p") for p in result):
+        raise FormatError("구역에 지원하지 않는 개체가 있습니다.")
+    return result
+
+
+def text_nodes(p):
+    return [t for r in elements(p) if is_hp(r, "run") for t in elements(r) if is_hp(t, "t")]
+
+
+def plain(p):
+    return "".join(n.data for t in text_nodes(p) for n in t.childNodes
+                   if n.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE))
+
+
+def validate_plain(p, index):
+    def reject(node):
+        raise FormatError(f"{index}번째 문단의 {node.localName} 개체를 안전하게 옮길 수 없습니다. "
+                          "일반 텍스트로 정리한 뒤 다시 시도하세요.")
+
+    for run in elements(p):
+        if is_hp(run, "linesegarray"):
+            continue
+        if not is_hp(run, "run"):
+            reject(run)
+        for obj in elements(run):
+            if is_hp(obj, "secPr"):
+                continue
+            if is_hp(obj, "ctrl") and all(is_hp(c, "colPr") for c in elements(obj)):
+                continue
+            if not is_hp(obj, "t") or elements(obj):
+                reject(obj)
+
+
+def get_lines(path):
+    if path.suffix.lower() == ".txt":
+        if path.stat().st_size > MAX_XML:
+            raise FormatError("텍스트 파일은 8 MiB 이하여야 합니다.")
+        s = load(path).decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+        if re.search(r"[\x00-\x08\x0b-\x1f\ufffe\uffff]", s):
+            raise FormatError("텍스트에 처리할 수 없는 문자가 있습니다.")
+        rows = s.removesuffix("\n").split("\n")
+    elif path.suffix.lower() == ".hwpx":
+        parts = read_package(load(path))
+        header = xml(parts["Contents/header.xml"])
+        numbered = {p.getAttribute("id") for p in header.getElementsByTagNameNS("*", "paraPr")
+                    if any(h.getAttribute("type") in {"NUMBER", "BULLET", "OUTLINE"}
+                           for h in p.getElementsByTagNameNS("*", "heading"))}
+        rows = []
+        for name in sections(parts):
+            for p in paragraphs(xml(parts[name])):
+                validate_plain(p, len(rows) + 1)
+                if p.getAttribute("paraPrIDRef") in numbered:
+                    raise FormatError("자동 번호는 원문에서 일반 문자로 바꿔 주세요.")
+                rows.append(plain(p))
+    else:
+        raise FormatError("원본은 .hwpx 또는 UTF-8 .txt 파일이어야 합니다.")
+    if not any(s.strip() for s in rows):
+        raise FormatError("비어 있는 원본입니다.")
+    if len(rows) > MAX_ROWS:
+        raise FormatError("최대 20,000문단까지 처리합니다.")
+    return rows
+
+
+def role(text):
+    text = text.lstrip()
+    if re.match(r"^(?:\d{1,3}[.)]|문제\s*\d+|\[\d+번\])", text):
+        return "{{문항}}"
+    if re.match(r"^[①-⑳]", text):
+        return "{{선지}}"
+    if re.match(r"^(?:\[(?:정답|해설)\]|(?:정답|해설)\s*[:：])", text):
+        return "{{해설}}"
+    return BODY
+
+
+def new_paragraph(sample, line, uid):
+    """Inherit paragraph settings and first visible run. Never clone section controls."""
+    p = sample.cloneNode(False)
+    p.setAttribute("id", str(uid))
+    p.setAttribute("pageBreak", "0")
+    p.setAttribute("columnBreak", "0")
+    t = next(t for t in text_nodes(sample) if any(
+        n.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE) and n.data.strip()
+        for n in t.childNodes))
+    run = t.parentNode.cloneNode(False)
+    clean = t.cloneNode(False)
+    clean.appendChild(sample.ownerDocument.createTextNode(line))
+    run.appendChild(clean)
+    p.appendChild(run)
+    return p
+
+
+def fill(parts, lines):
+    locations = {}
+    docs = {}
+    for name in sections(parts):
+        doc = docs[name] = xml(parts[name])
+        for i, p in enumerate(paragraphs(doc)):
+            token = plain(p).strip()
+            if token not in MARKS:
+                continue
+            validate_plain(p, i + 1)
+            if token in locations:
+                raise FormatError(f"{token} 표식은 한 번만 넣어 주세요.")
+            if token != BODY and (p.getElementsByTagNameNS(HP, "secPr")
+                                  or p.getElementsByTagNameNS(HP, "ctrl")):
+                raise FormatError("문서의 첫 구역 설정을 포함한 문단에는 본문 표식을 넣어 주세요.")
+            locations[token] = name, p
+    if BODY not in locations:
+        raise FormatError("양식의 독립된 본문 문단에 {{본문}}을 한 번 입력해 주세요.")
+    name, anchor = locations[BODY]
+    if any(key != name for key, _ in locations.values()):
+        raise FormatError("문단 표식은 같은 구역에 모아 주세요.")
+    doc = docs[name]
+    in_use = {p.getAttribute("id") for d in docs.values() for p in d.getElementsByTagNameNS(HP, "p")}
+    uid = 1
+    order = paragraphs(doc)
+    samples = {p for _, p in locations.values()}
+    offset = sum(p not in samples for p in order[:order.index(anchor)])
+    original = [plain(p) for p in order if p not in samples]
+    root = anchor.parentNode
+    for i, line in enumerate(lines):
+        while str(uid) in in_use:
+            uid += 1
+        sample = locations.get(role(line), locations[BODY])[1]
+        out = new_paragraph(sample, line, uid)
+        uid += 1
+        if i == 0:
+            out.setAttribute("id", anchor.getAttribute("id") or out.getAttribute("id"))
+            for attr in ("pageBreak", "columnBreak"):
+                out.setAttribute(attr, anchor.getAttribute(attr) or "0")
+            # A marker may be the first paragraph, which owns the page and column setup.
+            for old in elements(anchor):
+                if is_hp(old, "run"):
+                    control_run = old.cloneNode(False)
+                    for c in elements(old):
+                        if is_hp(c, "secPr") or is_hp(c, "ctrl"):
+                            control_run.appendChild(c.cloneNode(True))
+                    if elements(control_run):
+                        out.insertBefore(control_run, out.lastChild)
+        root.insertBefore(out, anchor)
+    for _, p in locations.values():
+        root.removeChild(p)
+    for p in paragraphs(doc):
+        for c in elements(p):
+            if is_hp(c, "linesegarray"):
+                p.removeChild(c)
+    parts[name] = doc.toxml(encoding="UTF-8", standalone=True)
+    expected = original[:offset] + lines + original[offset:]
+    if "Preview/PrvText.txt" in parts:
+        preview = "\r\n".join(plain(p) for d in docs.values() for p in paragraphs(d))
+        parts["Preview/PrvText.txt"] = preview[:2048].encode("utf-8")
+    # An optional thumbnail would otherwise still show the original template.
+    if not any(b"PrvImage.png" in data for key, data in parts.items()
+               if key.endswith((".xml", ".hpf", ".rdf"))):
+        parts.pop("Preview/PrvImage.png", None)
+    return name, expected
+
+
+def convert(template, source, destination):
+    template, source, destination = map(Path, (template, source, destination))
+    if template.suffix.lower() != ".hwpx" or destination.suffix.lower() != ".hwpx":
+        raise FormatError("양식과 결과 파일에는 .hwpx 확장자가 필요합니다.")
+    if destination.exists():
+        raise FileExistsError(f"기존 파일을 덮어쓰지 않습니다. 새 이름을 선택하세요. {destination.name}")
+    lines = get_lines(source)
+    parts = read_package(load(template))
+    name, expected = fill(parts, lines)
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as z:
+        z.writestr("mimetype", parts["mimetype"], compress_type=ZIP_STORED)
+        for key, data in parts.items():
+            if key != "mimetype":
+                z.writestr(key, data)
+    result = buffer.getvalue()
+    verified = read_package(result)
+    if [plain(p) for p in paragraphs(xml(verified[name]))] != expected:
+        raise FormatError("변환 전후의 문단 내용이나 순서가 다릅니다. 저장을 중단했습니다.")
+    with destination.open("xb") as f:
+        try:
+            f.write(result)
+            f.flush()
+        except OSError:
+            f.close()
+            destination.unlink(missing_ok=True)
+            raise
+    return len(lines)
+
+
+def batch(template, sources, output_dir):
+    for source in sources:
+        target = output_dir / (source.stem + "_refit.hwpx")
+        try:
+            count = convert(template, source, target)
+            yield True, f"{target.name}   ·   {count}문단 대조 완료"
+        except (OSError, ValueError, RecursionError, OverflowError) as exc:
+            yield False, f"{source.name}   ·   {exc}"
+
+
+def window():
+    import tkinter as tk
+    from tkinter import filedialog, ttk
+
+    root = tk.Tk()
+    root.title("HWPX Refit   /   한글 양식 변환")
+    root.geometry("720x560")
+    root.minsize(590, 460)
+    box = ttk.Frame(root, padding=24)
+    box.pack(fill="both", expand=True)
+    box.columnconfigure(1, weight=1)
+    box.rowconfigure(7, weight=1)
+    ttk.Label(box, text="내 양식으로 옮기기", font=("Malgun Gothic", 18, "bold")).grid(
+        row=0, columnspan=2, sticky="w")
+    ttk.Label(box, text="양식에서 내용을 넣을 자리에 {{본문}}을 한 문단으로 넣어 주세요.\n"
+              "원본은 일반 문단만 지원해요. 표와 그림이 있으면 변환 전에 알려드려요.",
+              justify="left").grid(row=1, columnspan=2, sticky="w", pady=(10, 20))
+    choice = [None, (), None]
+    labels = [tk.StringVar(value=v) for v in ("HWPX 양식 한 개", "HWPX 또는 UTF-8 TXT 여러 개", "새 파일을 저장할 폴더")]
+    status = tk.StringVar(value="모든 작업은 이 컴퓨터에서 진행해요.")
+    log = tk.Text(box, height=8, wrap="word", padx=10, pady=10, state="disabled")
+
+    def choose(i):
+        if i == 0:
+            value = filedialog.askopenfilename(filetypes=[("한글 양식", "*.hwpx")])
+        elif i == 1:
+            value = filedialog.askopenfilenames(filetypes=[("원본 문서", "*.hwpx *.txt")])
+        else:
+            value = filedialog.askdirectory()
+        if value:
+            choice[i] = value
+            labels[i].set(f"{len(value)}개  ·  {Path(value[0]).name}" if i == 1 else
+                          (Path(value).name or value))
+            if all(choice):
+                action.config(state="normal")
+
+    def run():
+        action.config(state="disabled")
+        log.config(state="normal")
+        log.delete("1.0", "end")
+        done = 0
+        status.set("원본 문단을 옮기고 대조하고 있어요.")
+        root.update_idletasks()
+        for ok, msg in batch(Path(choice[0]), map(Path, choice[1]), Path(choice[2])):
+            log.insert("end", ("완료   " if ok else "확인   ") + msg + "\n")
+            done += ok
+            root.update_idletasks()
+        status.set(f"{len(choice[1])}개 중 {done}개 저장   ·   나머지는 아래 사유를 확인해 주세요." if
+                   done != len(choice[1]) else f"{done}개 저장 완료   ·   한글에서 쪽 나눔과 서식을 확인하세요.")
+        log.config(state="disabled")
+        action.config(state="normal")
+
+    for i, name in enumerate(("1   양식 선택", "2   원본 선택", "3   결과 폴더")):
+        ttk.Button(box, text=name, command=lambda i=i: choose(i), width=18).grid(
+            row=i+2, column=0, sticky="ew", pady=6, ipady=4)
+        ttk.Label(box, textvariable=labels[i], wraplength=380).grid(row=i+2, column=1, sticky="w", padx=14)
+    action = ttk.Button(box, text="변환하고 문단 대조하기", command=run, state="disabled")
+    action.grid(row=5, columnspan=2, sticky="ew", pady=(16, 12), ipady=7)
+    ttk.Label(box, textvariable=status).grid(row=6, columnspan=2, sticky="w", pady=(0, 8))
+    log.grid(row=7, columnspan=2, sticky="nsew")
+    root.mainloop()
+
+
+def main():
+    if len(sys.argv) == 1:
+        window()
+        return 0
+    parser = argparse.ArgumentParser(description="한글 양식에 원문 문단을 순서대로 옮깁니다.")
+    parser.add_argument("--template", type=Path, required=True, help="표식이 있는 .hwpx 파일")
+    parser.add_argument("--out", type=Path, required=True, help="결과를 저장할 기존 폴더")
+    parser.add_argument("sources", nargs="+", type=Path, help=".hwpx 또는 UTF-8 .txt")
+    args = parser.parse_args()
+    if not args.out.is_dir():
+        parser.error("--out은 기존 폴더여야 합니다.")
+    failed = False
+    for ok, message in batch(args.template, args.sources, args.out):
+        print(("OK" if ok else "ERROR"), message)
+        failed |= not ok
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
