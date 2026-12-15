@@ -4,6 +4,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock, patch
 from pathlib import Path
 from zipfile import ZipFile, ZIP_STORED
 from xml.sax.saxutils import escape
@@ -39,6 +41,57 @@ class RefitTests(unittest.TestCase):
         self.o = self.root / "out.hwpx"
         self.s.write_text("가 & 나\n\n1. <보기>\n① 맞음\n[정답] ①", encoding="utf-8-sig")
         fixture(self.t, para(r.BODY, extra="<p:secPr/><p:ctrl><p:colPr/></p:ctrl>"))
+
+    def test_window_check_without_output_folder_then_save(self):
+        # Exercise the window's button callbacks without a graphical display.
+        bad = self.root / "broken.hwpx"
+        bad.write_bytes(b"not a package")
+        out_dir = self.root / "results"
+        out_dir.mkdir()
+        originals = {p: p.read_bytes() for p in (self.t, self.s, bad)}
+        buttons = {}
+        tk = ModuleType("tkinter")
+        tk.Tk, tk.Text = Mock(), Mock()
+        tk.StringVar = Mock(side_effect=lambda value: Mock())
+        tk.filedialog = SimpleNamespace(
+            askopenfilename=Mock(return_value=str(self.t)),
+            askopenfilenames=Mock(return_value=(str(self.s), str(bad))),
+            askdirectory=Mock(return_value=str(out_dir)),
+        )
+
+        def button(parent, *, text, command, **options):
+            widget = Mock()
+            widget.config(**options)
+            buttons[text] = (widget, command)
+            return widget
+
+        tk.ttk = SimpleNamespace(Frame=Mock(), Label=Mock(), Button=button)
+        with patch.dict(sys.modules, {"tkinter": tk}):
+            r.window()
+        check, run_check = buttons["저장 없이 먼저 검사"]
+        save, run_save = buttons["변환하고 문단 대조하기"]
+        check.config.assert_called_with(state="disabled")
+        save.config.assert_called_with(state="disabled")
+        buttons["1   양식 선택"][1]()
+        check.config.assert_called_with(state="disabled")
+        buttons["2   원본 선택"][1]()
+        check.config.assert_called_with(state="normal")
+        save.config.assert_called_with(state="disabled")
+        run_check()
+        messages = [call.args[1] for call in tk.Text.return_value.insert.call_args_list]
+        self.assertTrue(any("in.txt" in m and "저장 안 함" in m for m in messages))
+        self.assertTrue(any(m.startswith("확인") and "broken.hwpx" in m for m in messages))
+        self.assertEqual(set(self.root.iterdir()), {*originals, out_dir})
+        self.assertEqual(list(out_dir.iterdir()), [])
+        self.assertEqual({p: p.read_bytes() for p in originals}, originals)
+        tk.filedialog.askdirectory.assert_not_called()
+        check.config.assert_called_with(state="normal")
+        save.config.assert_called_with(state="disabled")
+        buttons["3   결과 폴더 (저장용)"][1]()
+        save.config.assert_called_with(state="normal")
+        run_save()
+        self.assertEqual(list(out_dir.iterdir()), [out_dir / "in_refit.hwpx"])
+        self.assertEqual(r.get_lines(out_dir / "in_refit.hwpx"), r.get_lines(self.s))
 
     def test_preserve_text_and_controls(self):
         before = self.t.read_bytes()

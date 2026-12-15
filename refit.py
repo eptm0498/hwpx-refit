@@ -316,11 +316,12 @@ def window():
     box = ttk.Frame(root, padding=24)
     box.pack(fill="both", expand=True)
     box.columnconfigure(1, weight=1)
-    box.rowconfigure(7, weight=1)
+    box.rowconfigure(8, weight=1)
     ttk.Label(box, text="내 양식으로 옮기기", font=("Malgun Gothic", 18, "bold")).grid(
         row=0, columnspan=2, sticky="w")
     ttk.Label(box, text="양식에서 내용을 넣을 자리에 {{본문}}을 한 문단으로 넣어 주세요.\n"
-              "원본은 일반 문단만 지원해요. 표와 그림이 있으면 변환 전에 알려드려요.",
+              "원본은 일반 문단만 지원해요. 검사는 문단 내용·순서만 확인해요.\n"
+              "익명화나 한글에서 열기·인쇄 모양은 검사하지 않아요.",
               justify="left").grid(row=1, columnspan=2, sticky="w", pady=(10, 20))
     choice = [None, (), None]
     labels = [tk.StringVar(value=v) for v in ("HWPX 양식 한 개", "HWPX 또는 UTF-8 TXT 여러 개", "새 파일을 저장할 폴더")]
@@ -338,33 +339,49 @@ def window():
             choice[i] = value
             labels[i].set(f"{len(value)}개  ·  {Path(value[0]).name}" if i == 1 else
                           (Path(value).name or value))
-            if all(choice):
-                action.config(state="normal")
+            update_actions()
 
-    def run():
+    def update_actions():
+        ready = bool(choice[0] and choice[1])
+        check.config(state="normal" if ready else "disabled")
+        action.config(state="normal" if ready and choice[2] else "disabled")
+
+    def run(save):
+        check.config(state="disabled")
         action.config(state="disabled")
         log.config(state="normal")
         log.delete("1.0", "end")
         done = 0
+        total = len(choice[1])
         status.set("원본 문단을 옮기고 대조하고 있어요.")
         root.update_idletasks()
-        for ok, msg in batch(Path(choice[0]), map(Path, choice[1]), Path(choice[2])):
-            log.insert("end", ("완료   " if ok else "확인   ") + msg + "\n")
-            done += ok
-            root.update_idletasks()
-        status.set(f"{len(choice[1])}개 중 {done}개 저장   ·   나머지는 아래 사유를 확인해 주세요." if
-                   done != len(choice[1]) else f"{done}개 저장 완료   ·   한글에서 쪽 나눔과 서식을 확인하세요.")
-        log.config(state="disabled")
-        action.config(state="normal")
+        try:
+            template = Path(choice[0])
+            sources = map(Path, choice[1])
+            results = batch(template, sources, Path(choice[2])) if save else check_batch(template, sources)
+            for ok, msg in results:
+                log.insert("end", ("완료   " if ok else "확인   ") + msg + "\n")
+                done += ok
+                root.update_idletasks()
+            if save:
+                hint = "한글에서 쪽 나눔과 서식을 확인하세요." if done == total else "아래 사유를 확인해 주세요."
+                status.set(f"{total}개 중 {done}개 저장   ·   {hint}")
+            else:
+                status.set(f"{total}개 중 {done}개 검사 통과   ·   파일을 저장하지 않았어요.")
+        finally:
+            log.config(state="disabled")
+            update_actions()
 
-    for i, name in enumerate(("1   양식 선택", "2   원본 선택", "3   결과 폴더")):
+    for i, name in enumerate(("1   양식 선택", "2   원본 선택", "3   결과 폴더 (저장용)")):
         ttk.Button(box, text=name, command=lambda i=i: choose(i), width=18).grid(
             row=i+2, column=0, sticky="ew", pady=6, ipady=4)
         ttk.Label(box, textvariable=labels[i], wraplength=380).grid(row=i+2, column=1, sticky="w", padx=14)
-    action = ttk.Button(box, text="변환하고 문단 대조하기", command=run, state="disabled")
-    action.grid(row=5, columnspan=2, sticky="ew", pady=(16, 12), ipady=7)
-    ttk.Label(box, textvariable=status).grid(row=6, columnspan=2, sticky="w", pady=(0, 8))
-    log.grid(row=7, columnspan=2, sticky="nsew")
+    check = ttk.Button(box, text="저장 없이 먼저 검사", command=lambda: run(False), state="disabled")
+    check.grid(row=5, columnspan=2, sticky="ew", pady=(12, 4), ipady=5)
+    action = ttk.Button(box, text="변환하고 문단 대조하기", command=lambda: run(True), state="disabled")
+    action.grid(row=6, columnspan=2, sticky="ew", pady=(4, 10), ipady=5)
+    ttk.Label(box, textvariable=status).grid(row=7, columnspan=2, sticky="w", pady=(0, 8))
+    log.grid(row=8, columnspan=2, sticky="nsew")
     root.mainloop()
 
 
