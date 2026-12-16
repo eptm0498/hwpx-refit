@@ -188,6 +188,35 @@ class RefitTests(unittest.TestCase):
         self.assertIn("5문단 대조 완료 (저장 안 함)", result.stdout)
         self.assertEqual({p.name: p.read_bytes() for p in self.root.iterdir()}, originals)
 
+    def test_cli_check_warns_when_different_sources_share_output_name(self):
+        marked = self.root / "in.hwpx"
+        fixture(marked, para("다른 문서"))
+        unique = self.root / "unique.txt"
+        unique.write_text("고유 이름", encoding="utf-8")
+        out = self.root / "in_refit.hwpx"
+        out.write_bytes(b"keep existing output")
+        sources = [self.s, marked, unique]
+        before = {p.name: p.read_bytes() for p in self.root.iterdir()}
+
+        result = self.run_cli("--template", self.t, "--check", *sources)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("저장 이름 충돌 가능: in_refit.hwpx"), 2)
+        unique_line = next(line for line in result.stdout.splitlines() if "unique.txt" in line)
+        self.assertNotIn("저장 이름 충돌", unique_line)
+        self.assertEqual({p.name: p.read_bytes() for p in self.root.iterdir()}, before)
+
+        saved = self.run_cli("--template", self.t, "--out", self.root, *sources)
+        self.assertEqual(saved.returncode, 1)
+        self.assertEqual(out.read_bytes(), before[out.name])
+        self.assertEqual(r.get_lines(self.root / "unique_refit.hwpx"), ["고유 이름"])
+
+    def test_check_warns_about_case_only_names(self):
+        other = self.root / "IN.hwpx"
+        fixture(other, para("대소문자"))
+        results = list(r.check_batch(self.t, iter([self.s, other])))
+        self.assertEqual(len(results), 2)
+        self.assertTrue(all(ok and "저장 이름 충돌 가능" in msg for ok, msg in results))
+
     def test_cli_check_validates_template_and_excludes_output_mode(self):
         ok = self.run_cli("--template", self.t, "--check", self.s)
         self.assertEqual(ok.returncode, 0, ok.stderr)

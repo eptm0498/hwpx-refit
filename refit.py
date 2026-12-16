@@ -6,6 +6,7 @@ import io
 import re
 import sys
 import zlib
+from collections import Counter
 from pathlib import Path
 from xml.dom import Node, minidom
 from xml.parsers.expat import ExpatError
@@ -286,9 +287,13 @@ def convert(template, source, destination):
     return count
 
 
+def output_name(source):
+    return source.stem + "_refit.hwpx"
+
+
 def batch(template, sources, output_dir):
     for source in sources:
-        target = output_dir / (source.stem + "_refit.hwpx")
+        target = output_dir / output_name(source)
         try:
             count = convert(template, source, target)
             yield True, f"{target.name}   ·   {count}문단 대조 완료"
@@ -297,10 +302,16 @@ def batch(template, sources, output_dir):
 
 
 def check_batch(template, sources):
+    sources = list(sources)
+    # Warn about names that can collide on case-insensitive filesystems, too.
+    names = Counter(output_name(source).casefold() for source in sources)
     for source in sources:
         try:
             _, count = build_result(template, source)
-            yield True, f"{source.name}   ·   {count}문단 대조 완료 (저장 안 함)"
+            name = output_name(source)
+            warning = (f"   ·   저장 이름 충돌 가능: {name} (같은 이름의 원본을 나누어 저장하세요)"
+                       if names[name.casefold()] > 1 else "")
+            yield True, f"{source.name}   ·   {count}문단 대조 완료 (저장 안 함){warning}"
         except (OSError, ValueError, RecursionError, OverflowError) as exc:
             yield False, f"{source.name}   ·   {exc}"
 
