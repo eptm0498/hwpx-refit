@@ -42,20 +42,21 @@ class RefitTests(unittest.TestCase):
         self.s.write_text("가 & 나\n\n1. <보기>\n① 맞음\n[정답] ①", encoding="utf-8-sig")
         fixture(self.t, para(r.BODY, extra="<p:secPr/><p:ctrl><p:colPr/></p:ctrl>"))
 
-    def test_window_check_without_output_folder_then_save(self):
-        # Exercise the window's button callbacks without a graphical display.
-        bad = self.root / "broken.hwpx"
-        bad.write_bytes(b"not a package")
-        out_dir = self.root / "results"
-        out_dir.mkdir()
-        originals = {p: p.read_bytes() for p in (self.t, self.s, bad)}
+    def open_mock_window(self, sources, out_dir):
         buttons = {}
         tk = ModuleType("tkinter")
         tk.Tk, tk.Text = Mock(), Mock()
-        tk.StringVar = Mock(side_effect=lambda value: Mock())
+        tk.variables = {}
+
+        def string_var(value):
+            variable = Mock()
+            tk.variables[value] = variable
+            return variable
+
+        tk.StringVar = string_var
         tk.filedialog = SimpleNamespace(
             askopenfilename=Mock(return_value=str(self.t)),
-            askopenfilenames=Mock(return_value=(str(self.s), str(bad))),
+            askopenfilenames=Mock(return_value=tuple(map(str, sources))),
             askdirectory=Mock(return_value=str(out_dir)),
         )
 
@@ -68,6 +69,16 @@ class RefitTests(unittest.TestCase):
         tk.ttk = SimpleNamespace(Frame=Mock(), Label=Mock(), Button=button)
         with patch.dict(sys.modules, {"tkinter": tk}):
             r.window()
+        return tk, buttons
+
+    def test_window_check_without_output_folder_then_save(self):
+        # Exercise the window's button callbacks without a graphical display.
+        bad = self.root / "broken.hwpx"
+        bad.write_bytes(b"not a package")
+        out_dir = self.root / "results"
+        out_dir.mkdir()
+        originals = {p: p.read_bytes() for p in (self.t, self.s, bad)}
+        tk, buttons = self.open_mock_window([self.s, bad], out_dir)
         check, run_check = buttons["저장 없이 먼저 검사"]
         save, run_save = buttons["변환하고 문단 대조하기"]
         check.config.assert_called_with(state="disabled")
@@ -92,6 +103,34 @@ class RefitTests(unittest.TestCase):
         run_save()
         self.assertEqual(list(out_dir.iterdir()), [out_dir / "in_refit.hwpx"])
         self.assertEqual(r.get_lines(out_dir / "in_refit.hwpx"), r.get_lines(self.s))
+
+    def test_window_separates_paragraph_success_from_output_conflicts(self):
+        txt = self.root / "기말.txt"
+        hwpx = self.root / "기말.hwpx"
+        txt.write_text("가상 첫 원본", encoding="utf-8")
+        fixture(hwpx, para("다른 가상 원본"))
+        out_dir = self.root / "results"
+        out_dir.mkdir()
+        tk, buttons = self.open_mock_window([txt, hwpx], out_dir)
+        _, run_check = buttons["저장 없이 먼저 검사"]
+        _, run_save = buttons["변환하고 문단 대조하기"]
+        buttons["1   양식 선택"][1]()
+        buttons["2   원본 선택"][1]()
+        run_check()
+
+        messages = [call.args[1] for call in tk.Text.return_value.insert.call_args_list]
+        self.assertEqual(sum("저장 이름 충돌 가능" in msg for msg in messages), 2)
+        status = tk.variables["모든 작업은 이 컴퓨터에서 진행해요."]
+        status.set.assert_called_with("문단 대조 2/2개 통과   ·   저장 이름 충돌 가능 1건   ·   저장 안 함")
+        self.assertEqual(list(out_dir.iterdir()), [])
+
+        buttons["3   결과 폴더 (저장용)"][1]()
+        run_save()
+        target = out_dir / "기말_refit.hwpx"
+        self.assertEqual(list(out_dir.iterdir()), [target])
+        self.assertEqual(r.get_lines(target), r.get_lines(txt))
+        self.assertNotEqual(r.get_lines(target), r.get_lines(hwpx))
+        status.set.assert_called_with("2개 중 1개 저장   ·   아래 사유를 확인해 주세요.")
 
     def test_preserve_text_and_controls(self):
         before = self.t.read_bytes()

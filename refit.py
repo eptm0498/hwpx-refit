@@ -301,10 +301,14 @@ def batch(template, sources, output_dir):
             yield False, f"{source.name}   ·   {exc}"
 
 
+def output_name_counts(sources):
+    # Warn about names that can collide on case-insensitive filesystems, too.
+    return Counter(output_name(source).casefold() for source in sources)
+
+
 def check_batch(template, sources):
     sources = list(sources)
-    # Warn about names that can collide on case-insensitive filesystems, too.
-    names = Counter(output_name(source).casefold() for source in sources)
+    names = output_name_counts(sources)
     for source in sources:
         try:
             _, count = build_result(template, source)
@@ -368,7 +372,7 @@ def window():
         root.update_idletasks()
         try:
             template = Path(choice[0])
-            sources = map(Path, choice[1])
+            sources = [Path(value) for value in choice[1]]
             results = batch(template, sources, Path(choice[2])) if save else check_batch(template, sources)
             for ok, msg in results:
                 log.insert("end", ("완료   " if ok else "확인   ") + msg + "\n")
@@ -378,7 +382,9 @@ def window():
                 hint = "한글에서 쪽 나눔과 서식을 확인하세요." if done == total else "아래 사유를 확인해 주세요."
                 status.set(f"{total}개 중 {done}개 저장   ·   {hint}")
             else:
-                status.set(f"{total}개 중 {done}개 검사 통과   ·   파일을 저장하지 않았어요.")
+                collisions = sum(count > 1 for count in output_name_counts(sources).values())
+                warning = f"   ·   저장 이름 충돌 가능 {collisions}건" if collisions else ""
+                status.set(f"문단 대조 {done}/{total}개 통과{warning}   ·   저장 안 함")
         finally:
             log.config(state="disabled")
             update_actions()
