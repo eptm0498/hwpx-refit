@@ -19,10 +19,10 @@ def para(text, ident=0, style=0, extra=""):
             '<p:linesegarray/></p:p>')
 
 
-def fixture(path, *bodies, header="<h/>"):
+def fixture(path, *bodies, header="<h/>", package="<package/>"):
     with ZipFile(path, "w") as z:
         z.writestr("mimetype", r.MIME)
-        z.writestr("Contents/content.hpf", "<package/>")
+        z.writestr("Contents/content.hpf", package)
         z.writestr("Contents/header.xml", header)
         z.writestr("Preview/PrvText.txt", "OLD")
         z.writestr("BinData/placeholder.bin", b"unchanged")
@@ -162,6 +162,36 @@ class RefitTests(unittest.TestCase):
         fixture(self.t, para("표지"), para(r.BODY, 8))
         r.convert(self.t, s, self.o)
         self.assertEqual(r.get_lines(self.o), ["표지", "앞", "뒤"])
+
+    def test_spine_order_in_output_and_preview(self):
+        source = self.root / "source.hwpx"
+        manifest = ('<opf:manifest><opf:item id="header" href="Contents/header.xml"/>'
+                    '<opf:item id="a" href="Contents/section0.xml"/>'
+                    '<opf:item id="b" href="./section1.xml"/></opf:manifest>')
+        package = ('<opf:package xmlns:opf="http://www.idpf.org/2007/opf/">' + manifest +
+                   '<opf:spine><opf:itemref idref="header"/><opf:itemref idref="b"/>'
+                   '<opf:itemref idref="a"/></opf:spine></opf:package>')
+        fixture(source, para("첫"), para("둘"), package=package)
+        fixture(self.t, para(r.BODY), para("표지"), package=package)
+        self.assertEqual(r.convert(self.t, source, self.o), 2)
+        with ZipFile(self.o) as z:
+            self.assertEqual(z.read("Contents/content.hpf").decode(), package)
+            output = z.read("Contents/section0.xml").decode()
+            self.assertLess(output.index("둘"), output.index("첫"))
+            self.assertEqual(z.read("Preview/PrvText.txt").decode(), "표지\r\n둘\r\n첫")
+
+    def test_invalid_explicit_spine_stops_before_save(self):
+        source = self.root / "source.hwpx"
+        for refs in (("a",), ("a", "missing"), ("a", "b", "a"), ()):
+            with self.subTest(refs=refs):
+                spine = "".join(f'<itemref idref="{ref}"/>' for ref in refs)
+                package = ('<package><manifest><item id="a" href="section0.xml"/>'
+                           '<item id="b" href="section1.xml"/></manifest>'
+                           f'<spine>{spine}</spine></package>')
+                fixture(source, para("첫"), para("둘"), package=package)
+                with self.assertRaisesRegex(r.FormatError, "구역 순서"):
+                    r.convert(self.t, source, self.o)
+                self.assertFalse(self.o.exists())
 
     def test_marker_split_across_runs(self):
         fixture(self.t, para(r.BODY).replace(r.BODY, '{{</p:t></p:run><p:run charPrIDRef="2"><p:t>본문}}'))

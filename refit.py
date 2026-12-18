@@ -73,8 +73,49 @@ def load(path):
 
 
 def sections(parts):
-    return sorted((s for s in parts if SECTION.fullmatch(s)),
-                  key=lambda s: int(SECTION.fullmatch(s).group(1)))
+    """Resolve document order from the package spine, not ZIP filenames."""
+    names = {name for name in parts if SECTION.fullmatch(name)}
+    root = xml(parts["Contents/content.hpf"]).documentElement
+
+    def children(node, tag):
+        return [child for child in elements(node)
+                if child.localName == tag and child.namespaceURI == root.namespaceURI]
+
+    manifests, spines = children(root, "manifest"), children(root, "spine")
+    if not manifests and not spines and root.localName == "package" and not elements(root):
+        # Compatibility with older minimal packages that declare no order.
+        return sorted(names, key=lambda name: int(SECTION.fullmatch(name).group(1)))
+
+    def invalid():
+        return FormatError("HWPX 구역 순서를 확인할 수 없습니다. 한글에서 다시 저장해 주세요.")
+
+    if root.localName != "package" or len(manifests) != 1 or len(spines) != 1:
+        raise invalid()
+    by_id = {}
+    for item in children(manifests[0], "item"):
+        ident, href = item.getAttribute("id"), item.getAttribute("href")
+        if not ident or not href or ident in by_id:
+            raise invalid()
+        href = href.removeprefix("./")
+        if "/" not in href:
+            href = "Contents/" + href
+        by_id[ident] = href
+
+    ordered, seen = [], set()
+    for itemref in elements(spines[0]):
+        if itemref.localName != "itemref" or itemref.namespaceURI != root.namespaceURI:
+            raise invalid()
+        href = by_id.get(itemref.getAttribute("idref"))
+        if href == "Contents/header.xml":
+            continue
+        if href not in names or href in seen:
+            raise invalid()
+        ordered.append(href)
+        seen.add(href)
+
+    if seen != names:
+        raise invalid()
+    return ordered
 
 
 def elements(node):
