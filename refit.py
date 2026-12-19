@@ -289,7 +289,10 @@ def fill(parts, lines):
     return name, expected
 
 
-def build_result(template, source):
+PREVIEW_IMAGE_WARNING = "   ·   양식 미리보기 그림이 남아 있습니다. 공유 전에 확인하세요."
+
+
+def build_result(template, source, *, warnings=None):
     """Run conversion and text verification in memory without writing a file."""
     template, source = map(Path, (template, source))
     if template.suffix.lower() != ".hwpx":
@@ -307,16 +310,18 @@ def build_result(template, source):
     verified = read_package(result)
     if [plain(p) for p in paragraphs(xml(verified[name]))] != expected:
         raise FormatError("변환 전후의 문단 내용이나 순서가 다릅니다. 저장을 중단했습니다.")
+    if warnings is not None and "Preview/PrvImage.png" in verified:
+        warnings.append(PREVIEW_IMAGE_WARNING)
     return result, len(lines)
 
 
-def convert(template, source, destination):
+def convert(template, source, destination, *, warnings=None):
     destination = Path(destination)
     if destination.suffix.lower() != ".hwpx":
         raise FormatError("결과 파일에는 .hwpx 확장자가 필요합니다.")
     if destination.exists():
         raise FileExistsError(f"기존 파일을 덮어쓰지 않습니다. 새 이름을 선택하세요. {destination.name}")
-    result, count = build_result(template, source)
+    result, count = build_result(template, source, warnings=warnings)
     with destination.open("xb") as f:
         try:
             f.write(result)
@@ -336,8 +341,9 @@ def batch(template, sources, output_dir):
     for source in sources:
         target = output_dir / output_name(source)
         try:
-            count = convert(template, source, target)
-            yield True, f"{target.name}   ·   {count}문단 대조 완료"
+            warnings = []
+            count = convert(template, source, target, warnings=warnings)
+            yield True, f"{target.name}   ·   {count}문단 대조 완료" + "".join(warnings)
         except (OSError, ValueError, RecursionError, OverflowError) as exc:
             yield False, f"{source.name}   ·   {exc}"
 
@@ -352,11 +358,12 @@ def check_batch(template, sources):
     names = output_name_counts(sources)
     for source in sources:
         try:
-            _, count = build_result(template, source)
+            warnings = []
+            _, count = build_result(template, source, warnings=warnings)
             name = output_name(source)
             warning = (f"   ·   저장 이름 충돌 가능: {name} (같은 이름의 원본을 나누어 저장하세요)"
                        if names[name.casefold()] > 1 else "")
-            yield True, f"{source.name}   ·   {count}문단 대조 완료 (저장 안 함){warning}"
+            yield True, f"{source.name}   ·   {count}문단 대조 완료 (저장 안 함){warning}" + "".join(warnings)
         except (OSError, ValueError, RecursionError, OverflowError) as exc:
             yield False, f"{source.name}   ·   {exc}"
 

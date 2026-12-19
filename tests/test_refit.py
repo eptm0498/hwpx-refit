@@ -42,6 +42,39 @@ class RefitTests(unittest.TestCase):
         self.s.write_text("가 & 나\n\n1. <보기>\n① 맞음\n[정답] ①", encoding="utf-8-sig")
         fixture(self.t, para(r.BODY, extra="<p:secPr/><p:ctrl><p:colPr/></p:ctrl>"))
 
+    def test_cli_preview_picture_warning_matches_actual_output(self):
+        # An actual one-pixel PNG, used only as a synthetic template marker.
+        import base64
+        image = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII="
+        )
+        root = Path(r.__file__).parent
+        name = "Preview/PrvImage.png"
+        for referenced in (False, True):
+            with self.subTest(referenced=referenced):
+                header = '<h thumbnail="../Preview/PrvImage.png"/>' if referenced else '<h/>'
+                fixture(self.t, para(r.BODY), header=header)
+                with ZipFile(self.t, "a") as z:
+                    z.writestr(name, image)
+                original = self.t.read_bytes()
+                out = self.root / "in_refit.hwpx"
+                cmd = [sys.executable, str(root / "refit.py"), "--template", str(self.t)]
+                check = subprocess.run(cmd + ["--check", str(self.s)], capture_output=True,
+                                       encoding="utf-8", check=True)
+                self.assertEqual("미리보기 그림" in check.stdout, referenced)
+                self.assertFalse(out.exists())
+                save = subprocess.run(cmd + ["--out", str(self.root), str(self.s)], capture_output=True,
+                                      encoding="utf-8", check=True)
+                self.assertEqual("미리보기 그림" in save.stdout, referenced)
+                self.assertEqual(self.t.read_bytes(), original)
+                with ZipFile(out) as z:
+                    self.assertEqual(name in z.namelist(), referenced)
+                    self.assertIn("가 & 나", z.read("Preview/PrvText.txt").decode("utf-8"))
+                    if referenced:
+                        self.assertEqual(z.read(name), image)
+                        self.assertEqual(z.read("Contents/header.xml").decode(), header)
+                out.unlink()
+
     def open_mock_window(self, sources, out_dir):
         buttons = {}
         tk = ModuleType("tkinter")
