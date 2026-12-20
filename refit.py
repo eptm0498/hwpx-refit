@@ -196,7 +196,7 @@ def get_lines(path):
 
 def role(text):
     text = text.lstrip()
-    if re.match(r"^(?:\d{1,3}[.)]|문제\s*\d+|\[\d+번\])", text):
+    if re.match(r"^(?:\d{1,3}(?:\.(?!\d)|\))|문제\s*\d+|\[\d+번\])", text):
         return "{{문항}}"
     if re.match(r"^[①-⑳]", text):
         return "{{선지}}"

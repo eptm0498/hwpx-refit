@@ -189,6 +189,21 @@ class RefitTests(unittest.TestCase):
         self.assertEqual([int(p.getAttribute("styleIDRef")) for p in rows], [0, 1, 1, 2, 3, 4, 0])
         self.assertEqual(len({p.getAttribute("id") for p in rows}), len(rows))
 
+    def test_decimal_and_dotted_date_use_body_style(self):
+        lines = ["3.5점은 본문", "  12.25.부터 시작", "1.질문", "2)질문",
+                 "문제 3 설명", "[4번] 설명", "① 보기", "[정답] ①"]
+        self.s.write_text("\n".join(lines), encoding="utf-8")
+        fixture(self.t, "".join(para(m, i, i) for i, m in enumerate(r.MARKS, 1)))
+        result = subprocess.run([sys.executable, str(Path(r.__file__).resolve()),
+                                 "--template", str(self.t), str(self.s), "--out", str(self.root)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        output = self.root / "in_refit.hwpx"
+        rows = r.paragraphs(r.xml(r.read_package(output.read_bytes())["Contents/section0.xml"]))
+        self.assertEqual([r.plain(p) for p in rows], lines)
+        self.assertEqual([int(p.getAttribute("styleIDRef")) for p in rows],
+                         [1, 1, 2, 2, 2, 2, 3, 4])
+
     def test_multiple_sections(self):
         s = self.root / "parts.hwpx"
         fixture(s, para("앞"), para("뒤"))
