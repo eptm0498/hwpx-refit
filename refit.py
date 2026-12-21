@@ -353,7 +353,7 @@ def output_name_counts(sources):
     return Counter(output_name(source).casefold() for source in sources)
 
 
-def check_batch(template, sources):
+def check_batch(template, sources, output_dir=None):
     sources = list(sources)
     names = output_name_counts(sources)
     for source in sources:
@@ -363,6 +363,10 @@ def check_batch(template, sources):
             name = output_name(source)
             warning = (f"   ·   저장 이름 충돌 가능: {name} (같은 이름의 원본을 나누어 저장하세요)"
                        if names[name.casefold()] > 1 else "")
+            if output_dir is not None:
+                target = Path(output_dir) / name
+                if target.exists() or target.is_symlink():
+                    warning += f"   ·   저장 경로에 이미 존재: {name} (기존 항목은 변경되지 않습니다)"
             yield True, f"{source.name}   ·   {count}문단 대조 완료 (저장 안 함){warning}" + "".join(warnings)
         except (OSError, ValueError, RecursionError, OverflowError) as exc:
             yield False, f"{source.name}   ·   {exc}"
@@ -421,7 +425,7 @@ def window():
         try:
             template = Path(choice[0])
             sources = [Path(value) for value in choice[1]]
-            results = batch(template, sources, Path(choice[2])) if save else check_batch(template, sources)
+            results = batch(template, sources, Path(choice[2])) if save else check_batch(template, sources, choice[2])
             for ok, msg in results:
                 log.insert("end", ("완료   " if ok else "확인   ") + msg + "\n")
                 done += ok
@@ -459,12 +463,16 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--out", type=Path, help="결과를 저장할 기존 폴더")
     mode.add_argument("--check", action="store_true", help="파일을 저장하지 않고 변환 가능 여부와 문단 대조를 확인")
+    parser.add_argument("--check-folder", type=Path, help="--check에서 결과 이름이 이미 있는지 확인할 기존 폴더")
     parser.add_argument("sources", nargs="+", type=Path, help=".hwpx 또는 UTF-8 .txt")
     args = parser.parse_args()
     if args.out is not None and not args.out.is_dir():
         parser.error("--out은 기존 폴더여야 합니다.")
+    if args.check_folder is not None and (not args.check or not args.check_folder.is_dir()):
+        parser.error("--check-folder는 --check와 함께 사용하며 기존 폴더여야 합니다.")
     failed = False
-    results = check_batch(args.template, args.sources) if args.check else batch(args.template, args.sources, args.out)
+    results = (check_batch(args.template, args.sources, args.check_folder) if args.check
+               else batch(args.template, args.sources, args.out))
     for ok, message in results:
         print(("OK" if ok else "ERROR"), message)
         failed |= not ok

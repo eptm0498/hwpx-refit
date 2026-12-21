@@ -327,6 +327,25 @@ class RefitTests(unittest.TestCase):
         self.assertEqual(out.read_bytes(), before[out.name])
         self.assertEqual(r.get_lines(self.root / "unique_refit.hwpx"), ["고유 이름"])
 
+    def test_cli_check_folder_warns_only_for_existing_destination_without_writing(self):
+        folder = self.root / "outputs"
+        folder.mkdir()
+        old = folder / "in_refit.hwpx"
+        old.write_bytes(b"existing file")
+        other = self.root / "other.txt"
+        other.write_text("별도 원본", encoding="utf-8")
+
+        result = self.run_cli("--template", self.t, "--check", "--check-folder", folder, self.s, other)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("저장 경로에 이미 존재: in_refit.hwpx", result.stdout)
+        self.assertNotIn("저장 경로에 이미 존재: other_refit.hwpx", result.stdout)
+        self.assertEqual(list(folder.iterdir()), [old])
+        self.assertEqual(old.read_bytes(), b"existing file")
+
+        invalid = self.run_cli("--template", self.t, "--out", folder, "--check-folder", folder, other)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertEqual(list(folder.iterdir()), [old])
+
     def test_check_warns_about_case_only_names(self):
         other = self.root / "IN.hwpx"
         fixture(other, para("대소문자"))
