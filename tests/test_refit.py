@@ -189,6 +189,41 @@ class RefitTests(unittest.TestCase):
         self.assertEqual([int(p.getAttribute("styleIDRef")) for p in rows], [0, 1, 1, 2, 3, 4, 0])
         self.assertEqual(len({p.getAttribute("id") for p in rows}), len(rows))
 
+    def test_reject_numbered_selected_template_markers_without_saving(self):
+        self.s.write_text("1. 질문", encoding="utf-8")
+        for heading in ("NUMBER", "BULLET", "OUTLINE"):
+            header = f'<h><paraPr id="2"><heading type="{heading}"/></paraPr></h>'
+            for marker in (r.BODY, "{{문항}}"):
+                with self.subTest(heading=heading, marker=marker):
+                    # When the question marker is absent, the body style is used instead.
+                    body = (para(r.BODY, 1, 2) if marker == r.BODY
+                            else para(r.BODY, 1, 1) + para(marker, 2, 2))
+                    fixture(self.t, body, header=header)
+                    original = self.t.read_bytes()
+                    out = self.root / "in_refit.hwpx"
+                    for mode in (("--check",), ("--out", self.root)):
+                        result = self.run_cli("--template", self.t, *mode, self.s)
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn(marker, result.stdout)
+                        self.assertIn("자동 번호", result.stdout)
+                        self.assertFalse(out.exists())
+                        self.assertEqual(self.t.read_bytes(), original)
+
+    def test_literal_numbers_and_unused_template_heading_preserved(self):
+        header = '<h><paraPr id="2"><heading type="NUMBER"/></paraPr></h>'
+        fixture(self.t, para("고정 제목", 9, 2) + para(r.BODY, 1, 1)
+                + para("{{선지}}", 2, 2) + para("{{문항}}", 3, 3), header=header)
+        self.s.write_text("일반 문장\n1. 질문", encoding="utf-8")
+        check = self.run_cli("--template", self.t, "--check", self.s)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertFalse((self.root / "in_refit.hwpx").exists())
+        r.convert(self.t, self.s, self.o)
+        parts = r.read_package(self.o.read_bytes())
+        rows = r.paragraphs(r.xml(parts["Contents/section0.xml"]))
+        self.assertEqual([r.plain(p) for p in rows], ["고정 제목", "일반 문장", "1. 질문"])
+        self.assertEqual([p.getAttribute("paraPrIDRef") for p in rows], ["2", "1", "3"])
+        self.assertEqual(parts["Contents/header.xml"].decode("utf-8"), header)
+
     def test_decimal_and_dotted_date_use_body_style(self):
         lines = ["3.5점은 본문", "  12.25.부터 시작", "1.질문", "2)질문",
                  "문제 3 설명", "[4번] 설명", "① 보기", "[정답] ①"]

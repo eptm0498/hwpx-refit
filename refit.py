@@ -164,6 +164,14 @@ def validate_plain(p, index):
                 reject(obj)
 
 
+def numbered_para_ids(parts):
+    """Paragraph properties that can insert heading text when rendered."""
+    header = xml(parts["Contents/header.xml"])
+    return {p.getAttribute("id") for p in header.getElementsByTagNameNS("*", "paraPr")
+            if any(h.getAttribute("type") in {"NUMBER", "BULLET", "OUTLINE"}
+                   for h in p.getElementsByTagNameNS("*", "heading"))}
+
+
 def get_lines(path):
     if path.suffix.lower() == ".txt":
         if path.stat().st_size > MAX_XML:
@@ -174,10 +182,7 @@ def get_lines(path):
         rows = s.removesuffix("\n").split("\n")
     elif path.suffix.lower() == ".hwpx":
         parts = read_package(load(path))
-        header = xml(parts["Contents/header.xml"])
-        numbered = {p.getAttribute("id") for p in header.getElementsByTagNameNS("*", "paraPr")
-                    if any(h.getAttribute("type") in {"NUMBER", "BULLET", "OUTLINE"}
-                           for h in p.getElementsByTagNameNS("*", "heading"))}
+        numbered = numbered_para_ids(parts)
         rows = []
         for name in sections(parts):
             for p in paragraphs(xml(parts[name])):
@@ -243,6 +248,14 @@ def fill(parts, lines):
     name, anchor = locations[BODY]
     if any(key != name for key, _ in locations.values()):
         raise FormatError("문단 표식은 같은 구역에 모아 주세요.")
+    # Only selected markers can add automatic numbering to inserted paragraphs.
+    # A text comparison does not see numbers or bullets generated during display.
+    numbered = numbered_para_ids(parts)
+    selected = {token if token in locations else BODY for token in map(role, lines)}
+    for token in MARKS:
+        if token in selected and locations[token][1].getAttribute("paraPrIDRef") in numbered:
+            raise FormatError(f"양식의 {token} 표식에 자동 번호·글머리표·개요 번호가 설정되어 있습니다. "
+                              "표식 문단의 자동 번호를 해제한 뒤 다시 시도하세요.")
     doc = docs[name]
     in_use = {p.getAttribute("id") for d in docs.values() for p in d.getElementsByTagNameNS(HP, "p")}
     uid = 1
