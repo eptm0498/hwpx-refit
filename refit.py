@@ -251,7 +251,9 @@ def fill(parts, lines):
     # Only selected markers can add automatic numbering to inserted paragraphs.
     # A text comparison does not see numbers or bullets generated during display.
     numbered = numbered_para_ids(parts)
-    selected = {token if token in locations else BODY for token in map(role, lines)}
+    classified = list(map(role, lines))
+    applied = [token if token in locations else BODY for token in classified]
+    selected = set(applied)
     for token in MARKS:
         if token in selected and locations[token][1].getAttribute("paraPrIDRef") in numbered:
             raise FormatError(f"양식의 {token} 표식에 자동 번호·글머리표·개요 번호가 설정되어 있습니다. "
@@ -264,10 +266,10 @@ def fill(parts, lines):
     offset = sum(p not in samples for p in order[:order.index(anchor)])
     original = [plain(p) for p in order if p not in samples]
     root = anchor.parentNode
-    for i, line in enumerate(lines):
+    for i, (line, token) in enumerate(zip(lines, applied)):
         while str(uid) in in_use:
             uid += 1
-        sample = locations.get(role(line), locations[BODY])[1]
+        sample = locations[token][1]
         out = new_paragraph(sample, line, uid)
         uid += 1
         if i == 0:
@@ -299,7 +301,15 @@ def fill(parts, lines):
     if not any(b"PrvImage.png" in data for key, data in parts.items()
                if key.endswith((".xml", ".hpf", ".rdf"))):
         parts.pop("Preview/PrvImage.png", None)
-    return name, expected
+    counts = Counter(applied)
+    fallback = Counter(token for token, actual in zip(classified, applied)
+                       if token != actual)
+    summary = "   ·   적용 서식: " + ", ".join(
+        f"{token[2:-2]} {counts[token]}문단" for token in MARKS)
+    if fallback:
+        summary += "   ·   표식 없음 → 본문 대체: " + ", ".join(
+            f"{token[2:-2]} {fallback[token]}문단" for token in MARKS if fallback[token])
+    return name, expected, summary
 
 
 PREVIEW_IMAGE_WARNING = "   ·   양식 미리보기 그림이 남아 있습니다. 공유 전에 확인하세요."
@@ -312,7 +322,7 @@ def build_result(template, source, *, warnings=None):
         raise FormatError("양식 파일에는 .hwpx 확장자가 필요합니다.")
     lines = get_lines(source)
     parts = read_package(load(template))
-    name, expected = fill(parts, lines)
+    name, expected, style_summary = fill(parts, lines)
     buffer = io.BytesIO()
     with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as z:
         z.writestr("mimetype", parts["mimetype"], compress_type=ZIP_STORED)
@@ -323,8 +333,10 @@ def build_result(template, source, *, warnings=None):
     verified = read_package(result)
     if [plain(p) for p in paragraphs(xml(verified[name]))] != expected:
         raise FormatError("변환 전후의 문단 내용이나 순서가 다릅니다. 저장을 중단했습니다.")
-    if warnings is not None and "Preview/PrvImage.png" in verified:
-        warnings.append(PREVIEW_IMAGE_WARNING)
+    if warnings is not None:
+        warnings.append(style_summary)
+        if "Preview/PrvImage.png" in verified:
+            warnings.append(PREVIEW_IMAGE_WARNING)
     return result, len(lines)
 
 

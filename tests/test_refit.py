@@ -189,6 +189,37 @@ class RefitTests(unittest.TestCase):
         self.assertEqual([int(p.getAttribute("styleIDRef")) for p in rows], [0, 1, 1, 2, 3, 4, 0])
         self.assertEqual(len({p.getAttribute("id") for p in rows}), len(rows))
 
+    def test_style_counts_match_applied_styles_and_report_missing_markers(self):
+        lines = ["본문", "", "3.5점", "1.질문", "2)문항", "① 선택", "[정답] ①"]
+        self.s.write_text("\n".join(lines), encoding="utf-8")
+        for full in (True, False):
+            with self.subTest(full=full):
+                markers = para(r.BODY, 1, 1)
+                if full:
+                    markers += para("{{문항}}", 2, 2) + para("{{선지}}", 3, 3) + para("{{해설}}", 4, 4)
+                fixture(self.t, markers)
+                out = self.root / "in_refit.hwpx"
+                originals = (self.t.read_bytes(), self.s.read_bytes())
+                check = self.run_cli("--template", self.t, "--check", self.s)
+                self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+                expected = ("본문 3문단, 문항 2문단, 선지 1문단, 해설 1문단" if full
+                            else "본문 7문단, 문항 0문단, 선지 0문단, 해설 0문단")
+                self.assertIn(expected, check.stdout)
+                self.assertEqual("본문 대체" in check.stdout, not full)
+                if not full:
+                    self.assertIn("문항 2문단, 선지 1문단, 해설 1문단", check.stdout)
+                self.assertFalse(out.exists())
+                save = self.run_cli("--template", self.t, "--out", self.root, self.s)
+                self.assertEqual(save.returncode, 0, save.stdout + save.stderr)
+                self.assertIn(expected, save.stdout)
+                parts = r.read_package(out.read_bytes())
+                rows = r.paragraphs(r.xml(parts["Contents/section0.xml"]))
+                self.assertEqual([r.plain(p) for p in rows], lines)
+                self.assertEqual([p.getAttribute("paraPrIDRef") for p in rows],
+                                 ["1", "1", "1", "2", "2", "3", "4"] if full else ["1"] * 7)
+                self.assertEqual((self.t.read_bytes(), self.s.read_bytes()), originals)
+                out.unlink()
+
     def test_reject_numbered_selected_template_markers_without_saving(self):
         self.s.write_text("1. 질문", encoding="utf-8")
         for heading in ("NUMBER", "BULLET", "OUTLINE"):
