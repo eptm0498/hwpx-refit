@@ -176,7 +176,11 @@ def get_lines(path):
     if path.suffix.lower() == ".txt":
         if path.stat().st_size > MAX_XML:
             raise FormatError("텍스트 파일은 8 MiB 이하여야 합니다.")
-        s = load(path).decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+        try:
+            s = load(path).decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise FormatError("UTF-8 텍스트를 읽을 수 없습니다. 원본은 그대로 두고 UTF-8로 다른 이름으로 저장한 뒤 다시 시도하세요.") from exc
+        s = s.replace("\r\n", "\n").replace("\r", "\n")
         if re.search(r"[\x00-\x08\x0b-\x1f\ufffe\uffff]", s):
             raise FormatError("텍스트에 처리할 수 없는 문자가 있습니다.")
         rows = s.removesuffix("\n").split("\n")

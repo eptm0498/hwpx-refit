@@ -371,6 +371,38 @@ class RefitTests(unittest.TestCase):
         self.assertIn("5문단 대조 완료 (저장 안 함)", result.stdout)
         self.assertEqual({p.name: p.read_bytes() for p in self.root.iterdir()}, originals)
 
+    def test_cli_invalid_encoding_preserves_originals_and_continues_batch(self):
+        cp949 = self.root / "legacy.txt"
+        cp949.write_bytes("한글 문장".encode("cp949"))
+        invalid = self.root / "invalid.txt"
+        invalid.write_bytes(b"\xff\xfe\x00")
+        valid = self.root / "valid.txt"
+        valid.write_bytes("가나다\r\n\r\n1. 질문\r\n".encode("utf-8-sig"))
+        sources = [cp949, invalid, valid]
+        originals = {p: p.read_bytes() for p in [self.t, *sources]}
+        expected = "UTF-8 텍스트를 읽을 수 없습니다. 원본은 그대로 두고 UTF-8로 다른 이름으로 저장한 뒤 다시 시도하세요."
+        for source in sources[:2]:
+            with self.subTest(source=source.name):
+                with self.assertRaisesRegex(r.FormatError, "UTF-8 텍스트"):
+                    r.get_lines(source)
+
+        check = self.run_cli("--template", self.t, "--check", *sources)
+        self.assertEqual(check.returncode, 1)
+        self.assertEqual(check.stdout.count(expected), 2)
+        self.assertIn("ERROR legacy.txt", check.stdout)
+        self.assertIn("ERROR invalid.txt", check.stdout)
+        self.assertIn("OK valid.txt", check.stdout)
+        self.assertEqual(list(self.root.glob("*_refit.hwpx")), [])
+        saved = self.run_cli("--template", self.t, "--out", self.root, *sources)
+        self.assertEqual(saved.returncode, 1)
+        self.assertEqual(saved.stdout.count(expected), 2)
+        out = self.root / "valid_refit.hwpx"
+        self.assertEqual(list(self.root.glob("*_refit.hwpx")), [out])
+        self.assertEqual(r.get_lines(out), ["가나다", "", "1. 질문"])
+        with ZipFile(out) as z:
+            self.assertIn("가나다", z.read("Contents/section0.xml").decode("utf-8"))
+        self.assertEqual({p: p.read_bytes() for p in originals}, originals)
+
     def test_cli_check_warns_when_different_sources_share_output_name(self):
         marked = self.root / "in.hwpx"
         fixture(marked, para("다른 문서"))
