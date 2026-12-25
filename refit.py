@@ -205,6 +205,13 @@ def get_lines(path):
 
 def role(text):
     text = text.lstrip()
+    # A spaced month/day is ambiguous without a weekday or date suffix.
+    date = re.match(r"^([0-9]{1,2})\.\s*([0-9]{1,2})\.\s*(?:\([월화수목금토일]\)|부터|까지)", text)
+    if date:
+        month, day = map(int, date.groups())
+        # No year is specified, so allow February 29.
+        if 1 <= month <= 12 and 1 <= day <= (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[month - 1]:
+            return BODY
     if re.match(r"^(?:\d{1,3}(?:\.(?!\d)|\))|문제\s*\d+|\[\d+번\])", text):
         return "{{문항}}"
     if re.match(r"^[①-⑳]", text):

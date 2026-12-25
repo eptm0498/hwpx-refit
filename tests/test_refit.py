@@ -270,6 +270,29 @@ class RefitTests(unittest.TestCase):
         self.assertEqual([int(p.getAttribute("styleIDRef")) for p in rows],
                          [1, 1, 2, 2, 2, 2, 3, 4])
 
+    def test_spaced_dates_use_body_style_without_hiding_questions(self):
+        lines = ["12. 25.(금)까지 제출", "12. 25.부터 시작", "12.25.부터 시작",
+                 "  2. 29. (목) 행사", "04. 30. 까지 신청", "3.5점은 본문",
+                 "1. 질문", "1. 2보다 큰 수를 찾으세요", "2)질문", "1. 2. 문제",
+                 "4. 31.부터 (유효하지 않은 날짜)", "13. 1.(월) 문항",
+                 "① 보기", "[정답] ①"]
+        self.s.write_text("\n".join(lines), encoding="utf-8")
+        fixture(self.t, "".join(para(m, i, i) for i, m in enumerate(r.MARKS, 1)))
+        originals = (self.t.read_bytes(), self.s.read_bytes())
+        output = self.root / "in_refit.hwpx"
+        check = self.run_cli("--template", self.t, "--check", self.s)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn("본문 6문단, 문항 6문단, 선지 1문단, 해설 1문단", check.stdout)
+        self.assertFalse(output.exists())
+        save = self.run_cli("--template", self.t, "--out", self.root, self.s)
+        self.assertEqual(save.returncode, 0, save.stdout + save.stderr)
+        self.assertIn("본문 6문단, 문항 6문단, 선지 1문단, 해설 1문단", save.stdout)
+        rows = r.paragraphs(r.xml(r.read_package(output.read_bytes())["Contents/section0.xml"]))
+        self.assertEqual([r.plain(p) for p in rows], lines)
+        self.assertEqual([p.getAttribute("paraPrIDRef") for p in rows],
+                         ["1"] * 6 + ["2"] * 6 + ["3", "4"])
+        self.assertEqual((self.t.read_bytes(), self.s.read_bytes()), originals)
+
     def test_multiple_sections(self):
         s = self.root / "parts.hwpx"
         fixture(s, para("앞"), para("뒤"))
