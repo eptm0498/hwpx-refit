@@ -394,6 +394,51 @@ class RefitTests(unittest.TestCase):
         self.assertIn("5문단 대조 완료 (저장 안 함)", result.stdout)
         self.assertEqual({p.name: p.read_bytes() for p in self.root.iterdir()}, originals)
 
+    def test_cli_corrupt_lzma_archive_does_not_abort_batch(self):
+        if r.lzma is None:
+            self.skipTest("optional LZMA module unavailable")
+        from zipfile import ZIP_LZMA
+        import struct
+
+        good = self.root / "compressed.hwpx"
+        fixture(good, para("정상 원문"))
+        with ZipFile(good) as original:
+            entries = {name: original.read(name) for name in original.namelist()}
+        with ZipFile(good, "w", compression=ZIP_LZMA) as z:
+            for name, data in entries.items():
+                z.writestr(name, data)
+        self.assertEqual(r.get_lines(good), ["정상 원문"])
+
+        broken = self.root / "damaged.hwpx"
+        raw = bytearray(good.read_bytes())
+        # Damage the first entry's LZMA properties without touching the ZIP
+        # directory, so this fails at decompression rather than ZIP parsing.
+        filename_len, extra_len = struct.unpack_from("<HH", raw, 26)
+        data_start = 30 + filename_len + extra_len
+        raw[data_start + 4] = 255
+        broken.write_bytes(raw)
+        with self.assertRaisesRegex(r.FormatError, "압축을 읽을 수 없다면"):
+            r.get_lines(broken)
+
+        originals = {p: p.read_bytes() for p in (self.t, broken, good, self.s)}
+        check = self.run_cli("--template", self.t, "--check", broken, good, self.s)
+        self.assertEqual(check.returncode, 1, check.stderr)
+        self.assertIn("ERROR damaged.hwpx", check.stdout)
+        self.assertIn("OK compressed.hwpx", check.stdout)
+        self.assertIn("OK in.txt", check.stdout)
+        self.assertNotIn("Traceback", check.stderr)
+        self.assertEqual(list(self.root.glob("*_refit.hwpx")), [])
+        save = self.run_cli("--template", self.t, "--out", self.root, broken, good, self.s)
+        self.assertEqual(save.returncode, 1, save.stderr)
+        self.assertIn("ERROR damaged.hwpx", save.stdout)
+        self.assertIn("OK compressed_refit.hwpx", save.stdout)
+        self.assertIn("OK in_refit.hwpx", save.stdout)
+        self.assertNotIn("Traceback", save.stderr)
+        self.assertFalse((self.root / "damaged_refit.hwpx").exists())
+        self.assertEqual(r.get_lines(self.root / "compressed_refit.hwpx"), ["정상 원문"])
+        self.assertEqual(r.get_lines(self.root / "in_refit.hwpx"), r.get_lines(self.s))
+        self.assertEqual({p: p.read_bytes() for p in originals}, originals)
+
     def test_cli_invalid_encoding_preserves_originals_and_continues_batch(self):
         cp949 = self.root / "legacy.txt"
         cp949.write_bytes("한글 문장".encode("cp949"))

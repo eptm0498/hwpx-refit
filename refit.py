@@ -12,6 +12,16 @@ from xml.dom import Node, minidom
 from xml.parsers.expat import ExpatError
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 
+# Python builds without optional LZMA support can still handle normal HWPX ZIPs.
+try:
+    import lzma
+except ImportError:
+    lzma = None
+
+ZIP_READ_ERRORS = (BadZipFile, RuntimeError, EOFError, OSError, zlib.error)
+if lzma is not None:
+    ZIP_READ_ERRORS += (lzma.LZMAError,)
+
 HP = "http://www.hancom.co.kr/hwpml/2011/paragraph"
 HS = "http://www.hancom.co.kr/hwpml/2011/section"
 MIME = b"application/hwp+zip"
@@ -57,8 +67,8 @@ def read_package(data):
                 if item.flag_bits & 1 or name.lower().startswith(("scripts/", "history/", "meta-inf/signatures")):
                     raise FormatError("암호·스크립트·변경 이력·서명이 있는 문서는 지원하지 않습니다.")
             parts = {s: z.read(s) for s in names}
-    except (BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
-        raise FormatError("정상적인 HWPX 파일을 선택해 주세요.") from exc
+    except ZIP_READ_ERRORS as exc:
+        raise FormatError("정상적인 HWPX 파일을 선택해 주세요. 압축을 읽을 수 없다면 한글에서 다른 이름으로 저장해 주세요.") from exc
     if parts.get("mimetype", b"").strip() != MIME or not {
         "Contents/header.xml", "Contents/content.hpf", "Contents/section0.xml"
     }.issubset(parts):
