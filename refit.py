@@ -341,6 +341,9 @@ def build_result(template, source, *, warnings=None):
     template, source = map(Path, (template, source))
     if template.suffix.lower() != ".hwpx":
         raise FormatError("양식 파일에는 .hwpx 확장자가 필요합니다.")
+    # Compare file identity, not spelling: the same file may have another path.
+    if template.samefile(source):
+        raise FormatError("양식 파일이 원본에도 선택되었습니다. 양식을 제외하고 원본만 선택해 주세요.")
     lines = get_lines(source)
     parts = read_package(load(template))
     name, expected, style_summary = fill(parts, lines)

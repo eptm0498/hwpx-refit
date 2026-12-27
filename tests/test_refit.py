@@ -519,6 +519,43 @@ class RefitTests(unittest.TestCase):
         self.assertEqual(len(results), 2)
         self.assertTrue(all(ok and "저장 이름 충돌 가능" in msg for ok, msg in results))
 
+    def test_cli_rejects_template_as_source_and_continues_batch(self):
+        fixture(self.t, para("고정 제목") + para(r.BODY))
+        original = {p: p.read_bytes() for p in (self.t, self.s)}
+        sources = [self.t, self.s]
+        expected = "양식 파일이 원본에도 선택되었습니다."
+        for mode in ("--check", "--out"):
+            args = [mode] if mode == "--check" else [mode, self.root]
+            with self.subTest(mode=mode):
+                result = self.run_cli("--template", self.t, *args, *sources)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("ERROR form.hwpx", result.stdout)
+                self.assertIn(expected, result.stdout)
+                self.assertIn("OK in" + (".txt" if mode == "--check" else "_refit.hwpx"), result.stdout)
+                self.assertFalse((self.root / "form_refit.hwpx").exists())
+                if mode == "--check":
+                    self.assertEqual(list(self.root.glob("*_refit.hwpx")), [])
+                else:
+                    self.assertEqual(r.get_lines(self.root / "in_refit.hwpx"),
+                                     ["고정 제목"] + r.get_lines(self.s))
+                self.assertEqual({p: p.read_bytes() for p in original}, original)
+
+    def test_same_template_file_under_another_path_is_rejected(self):
+        alias = self.root / "alias.hwpx"
+        try:
+            os.link(self.t, alias)
+        except OSError:
+            self.skipTest("Hard links are unavailable on this filesystem")
+        before = self.t.read_bytes()
+        result = self.run_cli("--template", self.t, "--out", self.root, alias, self.s)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("ERROR alias.hwpx", result.stdout)
+        self.assertIn("양식 파일이 원본에도 선택되었습니다.", result.stdout)
+        self.assertFalse((self.root / "alias_refit.hwpx").exists())
+        self.assertEqual(r.get_lines(self.root / "in_refit.hwpx"), r.get_lines(self.s))
+        self.assertEqual(alias.read_bytes(), before)
+        self.assertEqual(self.t.read_bytes(), before)
+
     def test_cli_check_validates_template_and_excludes_output_mode(self):
         ok = self.run_cli("--template", self.t, "--check", self.s)
         self.assertEqual(ok.returncode, 0, ok.stderr)
