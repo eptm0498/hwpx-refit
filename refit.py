@@ -386,10 +386,22 @@ def output_name(source):
     return source.stem + "_refit.hwpx"
 
 
+def input_path_key(path):
+    # Resolve existing parent-directory aliases, including missing input files.
+    try:
+        return str(path.resolve()).casefold()
+    except (OSError, RuntimeError):
+        return str(path.absolute()).casefold()
+
+
 def batch(template, sources, output_dir):
+    sources = list(sources)
+    input_paths = {input_path_key(source) for source in sources}
     for source in sources:
         target = output_dir / output_name(source)
         try:
+            if input_path_key(target) in input_paths:
+                raise FormatError(f"저장 이름이 선택한 원본 경로와 겹칩니다. 다른 결과 폴더를 선택하세요. {target.name}")
             warnings = []
             count = convert(template, source, target, warnings=warnings)
             yield True, f"{target.name}   ·   {count}문단 대조 완료" + "".join(warnings)
@@ -405,6 +417,7 @@ def output_name_counts(sources):
 def check_batch(template, sources, output_dir=None):
     sources = list(sources)
     names = output_name_counts(sources)
+    input_paths = {input_path_key(source) for source in sources} if output_dir is not None else set()
     for source in sources:
         try:
             warnings = []
@@ -414,6 +427,8 @@ def check_batch(template, sources, output_dir=None):
                        if names[name.casefold()] > 1 else "")
             if output_dir is not None:
                 target = Path(output_dir) / name
+                if input_path_key(target) in input_paths:
+                    warning += f"   ·   저장 이름이 선택한 원본 경로와 겹칩니다: {name}"
                 if target.exists() or target.is_symlink():
                     warning += f"   ·   저장 경로에 이미 존재: {name} (기존 항목은 변경되지 않습니다)"
             yield True, f"{source.name}   ·   {count}문단 대조 완료 (저장 안 함){warning}" + "".join(warnings)

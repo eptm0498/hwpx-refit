@@ -42,6 +42,30 @@ class RefitTests(unittest.TestCase):
         self.s.write_text("가 & 나\n\n1. <보기>\n① 맞음\n[정답] ①", encoding="utf-8-sig")
         fixture(self.t, para(r.BODY, extra="<p:secPr/><p:ctrl><p:colPr/></p:ctrl>"))
 
+    def test_batch_output_cannot_become_a_missing_selected_input(self):
+        # A missing CLI input must not be silently created by an earlier result.
+        missing = self.root / "in_refit.hwpx"
+        valid = self.root / "other.txt"
+        valid.write_text("독립된 가상 원본", encoding="utf-8")
+        original = {p: p.read_bytes() for p in (self.t, self.s, valid)}
+        cmd = [sys.executable, str(Path(r.__file__)), "--template", str(self.t)]
+        sources = list(map(str, (self.s, missing, valid)))
+        check = subprocess.run(cmd + ["--check", "--check-folder", str(self.root)] + sources,
+                               capture_output=True, encoding="utf-8")
+        self.assertEqual(check.returncode, 1)
+        self.assertIn("저장 이름이 선택한 원본 경로와 겹칩니다", check.stdout)
+        self.assertEqual(set(self.root.iterdir()), set(original))
+        save = subprocess.run(cmd + ["--out", str(self.root)] + sources,
+                              capture_output=True, encoding="utf-8")
+        self.assertEqual(save.returncode, 1)
+        self.assertIn("저장 이름이 선택한 원본 경로와 겹칩니다", save.stdout)
+        self.assertFalse(missing.exists())
+        self.assertFalse((self.root / "in_refit_refit.hwpx").exists())
+        output = self.root / "other_refit.hwpx"
+        self.assertEqual(r.get_lines(output), ["독립된 가상 원본"])
+        self.assertEqual(set(self.root.iterdir()), {*original, output})
+        self.assertEqual({p: p.read_bytes() for p in original}, original)
+
     def test_cli_preview_picture_warning_matches_actual_output(self):
         # An actual one-pixel PNG, used only as a synthetic template marker.
         import base64
