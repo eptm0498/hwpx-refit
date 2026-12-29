@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import os
 import re
 import sys
 import zlib
@@ -371,14 +372,27 @@ def convert(template, source, destination, *, warnings=None):
     if destination.exists():
         raise FileExistsError(f"기존 파일을 덮어쓰지 않습니다. 새 이름을 선택하세요. {destination.name}")
     result, count = build_result(template, source, warnings=warnings)
-    with destination.open("xb") as f:
-        try:
-            f.write(result)
+    # Exclusive creation stays outside the cleanup block: an existing file
+    # must never be removed if opening the target fails.
+    f = destination.open("xb")
+    created = None
+    try:
+        with f:
+            created = os.fstat(f.fileno())
+            if f.write(result) != len(result):
+                raise OSError("결과 파일을 끝까지 기록하지 못했습니다.")
             f.flush()
-        except OSError:
-            f.close()
-            destination.unlink(missing_ok=True)
-            raise
+    except BaseException:
+        # A flush, close, or Ctrl+C can leave a partial ZIP. Remove only the
+        # file this call created, not a replacement installed at the path.
+        try:
+            if created is not None and os.path.samestat(created, destination.lstat()):
+                destination.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            raise OSError(f"저장에 실패했고 불완전한 결과 파일도 지우지 못했습니다. 확인해 주세요. {destination.name}") from exc
+        raise
     return count
 
 

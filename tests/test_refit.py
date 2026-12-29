@@ -42,6 +42,95 @@ class RefitTests(unittest.TestCase):
         self.s.write_text("가 & 나\n\n1. <보기>\n① 맞음\n[정답] ①", encoding="utf-8-sig")
         fixture(self.t, para(r.BODY, extra="<p:secPr/><p:ctrl><p:colPr/></p:ctrl>"))
 
+    def test_failed_output_write_or_close_removes_only_new_incomplete_file(self):
+        originals = {p: p.read_bytes() for p in (self.t, self.s)}
+        real_open = Path.open
+
+        class BrokenOutput:
+            def __init__(self, file, failure):
+                self.file, self.failure = file, failure
+
+            def __enter__(self):
+                return self
+
+            def fileno(self):
+                return self.file.fileno()
+
+            def write(self, data):
+                self.file.write(data[:12])
+                if self.failure == "interrupt":
+                    raise KeyboardInterrupt()
+                if self.failure == "short":
+                    return 12
+                return len(data)
+
+            def flush(self):
+                self.file.flush()
+                if self.failure == "flush":
+                    raise OSError("synthetic flush failure")
+
+            def __exit__(self, exc_type, exc, tb):
+                self.file.close()
+                if self.failure == "close":
+                    raise OSError("synthetic close failure")
+
+        for kind in ("short", "flush", "close", "interrupt"):
+            with self.subTest(kind=kind):
+                def open_test(path, *args, **kwargs):
+                    f = real_open(path, *args, **kwargs)
+                    if path == self.o and args and args[0] == "xb":
+                        return BrokenOutput(f, kind)
+                    return f
+
+                with patch.object(Path, "open", open_test):
+                    with self.assertRaises(KeyboardInterrupt if kind == "interrupt" else OSError):
+                        r.convert(self.t, self.s, self.o)
+                self.assertFalse(self.o.exists())
+                self.assertEqual({p: p.read_bytes() for p in originals}, originals)
+
+        self.o.write_bytes(b"existing output")
+        with self.assertRaises(FileExistsError):
+            r.convert(self.t, self.s, self.o)
+        self.assertEqual(self.o.read_bytes(), b"existing output")
+
+    def test_cleanup_preserves_a_replacement_at_the_output_path(self):
+        replacement = self.root / "another-user-file"
+        replacement.write_bytes(b"unrelated replacement")
+        real_open = Path.open
+        output_path = self.o
+
+        class ReplacedOutput:
+            def __init__(self, file):
+                self.file = file
+
+            def __enter__(self):
+                return self.file
+
+            def fileno(self):
+                return self.file.fileno()
+
+            def write(self, data):
+                return self.file.write(data)
+
+            def flush(self):
+                self.file.flush()
+
+            def __exit__(self, exc_type, exc, tb):
+                self.file.close()
+                os.replace(replacement, output_path)
+                raise OSError("synthetic close failure after path replacement")
+
+        def open_test(path, *args, **kwargs):
+            f = real_open(path, *args, **kwargs)
+            if path == output_path and args and args[0] == "xb":
+                return ReplacedOutput(f)
+            return f
+
+        with patch.object(Path, "open", open_test):
+            with self.assertRaises(OSError):
+                r.convert(self.t, self.s, self.o)
+        self.assertEqual(self.o.read_bytes(), b"unrelated replacement")
+
     def test_batch_output_cannot_become_a_missing_selected_input(self):
         # A missing CLI input must not be silently created by an earlier result.
         missing = self.root / "in_refit.hwpx"
