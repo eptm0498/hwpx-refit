@@ -183,7 +183,8 @@ def numbered_para_ids(parts):
                    for h in p.getElementsByTagNameNS("*", "heading"))}
 
 
-def get_lines(path):
+def get_lines(path, *, warnings=None):
+    mixed_run_paragraphs = 0
     if path.suffix.lower() == ".txt":
         if path.stat().st_size > MAX_XML:
             raise FormatError("텍스트 파일은 8 MiB 이하여야 합니다.")
@@ -204,6 +205,15 @@ def get_lines(path):
                 validate_plain(p, len(rows) + 1)
                 if p.getAttribute("paraPrIDRef") in numbered:
                     raise FormatError("자동 번호는 원문에서 일반 문자로 바꿔 주세요.")
+                # Source character formatting is replaced by the template's first
+                # visible run. Warn only when visibly non-empty text runs differ;
+                # blank/control-only runs are not evidence of partial emphasis.
+                run_styles = {t.parentNode.getAttribute("charPrIDRef")
+                              for t in text_nodes(p)
+                              if any(n.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE)
+                                     and n.data.strip() for n in t.childNodes)}
+                if len(run_styles) > 1:
+                    mixed_run_paragraphs += 1
                 rows.append(plain(p))
     else:
         raise FormatError("원본은 .hwpx 또는 UTF-8 .txt 파일이어야 합니다.")
@@ -211,6 +221,8 @@ def get_lines(path):
         raise FormatError("비어 있는 원본입니다.")
     if len(rows) > MAX_ROWS:
         raise FormatError("최대 20,000문단까지 처리합니다.")
+    if mixed_run_paragraphs and warnings is not None:
+        warnings.append(f"   ·   원본 글자 서식이 섞인 문단 {mixed_run_paragraphs}개: 부분 강조는 옮기지 않습니다. 한글에서 확인하세요.")
     return rows
 
 
@@ -345,7 +357,8 @@ def build_result(template, source, *, warnings=None):
     # Compare file identity, not spelling: the same file may have another path.
     if template.samefile(source):
         raise FormatError("양식 파일이 원본에도 선택되었습니다. 양식을 제외하고 원본만 선택해 주세요.")
-    lines = get_lines(source)
+    source_warnings = []
+    lines = get_lines(source, warnings=source_warnings)
     parts = read_package(load(template))
     name, expected, style_summary = fill(parts, lines)
     buffer = io.BytesIO()
@@ -360,6 +373,7 @@ def build_result(template, source, *, warnings=None):
         raise FormatError("변환 전후의 문단 내용이나 순서가 다릅니다. 저장을 중단했습니다.")
     if warnings is not None:
         warnings.append(style_summary)
+        warnings.extend(source_warnings)
         if "Preview/PrvImage.png" in verified:
             warnings.append(PREVIEW_IMAGE_WARNING)
     return result, len(lines)

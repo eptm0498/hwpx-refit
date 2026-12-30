@@ -42,6 +42,72 @@ class RefitTests(unittest.TestCase):
         self.s.write_text("가 & 나\n\n1. <보기>\n① 맞음\n[정답] ①", encoding="utf-8-sig")
         fixture(self.t, para(r.BODY, extra="<p:secPr/><p:ctrl><p:colPr/></p:ctrl>"))
 
+    def test_hwpx_to_hwpx_preserves_text_and_warns_about_mixed_source_styles(self):
+        from xml.etree import ElementTree as ET
+
+        source = self.root / "reading.hwpx"
+        out_dir = self.root / "results"
+        out_dir.mkdir()
+        result = out_dir / "reading_refit.hwpx"
+        lines = [
+            "비가 그친 운동장에는 작은 웅덩이가 남았다.",
+            "",
+            "12. 25.(금)까지 관찰 기록을 정리한다.",
+            "1. 지문에서 직접 확인할 수 있는 내용을 고르시오.",
+            "① 운동장에 웅덩이가 남았다.",
+            "[해설] 첫 문장이 직접 근거다.",
+        ]
+        template = para("가상 제목", 100) + "".join(
+            para(mark, ident=101+i, style=i+1) for i, mark in enumerate(r.MARKS)
+        ) + para("가상 꼬리 문단", 105)
+        fixture(self.t, template)
+        cmd = [sys.executable, str(Path(r.__file__)), "--template", str(self.t)]
+        ns = {"p": r.HP}
+        for mixed in (False, True):
+            with self.subTest(mixed=mixed):
+                # Different IDs matter only if the run contains visible text.
+                # Same-ID runs, blank runs, and section-only controls do not warn.
+                question = (
+                    '<p:p id="4" styleIDRef="0" paraPrIDRef="0">'
+                    '<p:run charPrIDRef="0"><p:t>1. 지문에서 </p:t></p:run>'
+                    f'<p:run charPrIDRef="{2 if mixed else 0}"><p:t>직접</p:t></p:run>'
+                    '<p:run charPrIDRef="0"><p:t> 확인할 수 있는 내용을 고르시오.</p:t></p:run>'
+                    '<p:run charPrIDRef="9"><p:t/></p:run></p:p>'
+                )
+                original_body = "".join(
+                    question if i == 3 else para(line, ident=i+1)
+                    for i, line in enumerate(lines))
+                fixture(source, original_body)
+                saved = {p: p.read_bytes() for p in (source, self.t)}
+                warning = "원본 글자 서식이 섞인 문단 1개"
+                check = subprocess.run(cmd + ["--check", str(source)],
+                                       capture_output=True, encoding="utf-8", check=True)
+                self.assertEqual(warning in check.stdout, mixed)
+                self.assertIn("본문 3문단, 문항 1문단, 선지 1문단, 해설 1문단", check.stdout)
+                self.assertFalse(result.exists())
+                save = subprocess.run(cmd + ["--out", str(out_dir), str(source)],
+                                      capture_output=True, encoding="utf-8", check=True)
+                self.assertEqual(warning in save.stdout, mixed)
+                with ZipFile(result) as z, ZipFile(self.t) as form:
+                    root = ET.fromstring(z.read("Contents/section0.xml"))
+                    paras = root.findall("p:p", ns)
+                    actual = ["".join(t.text or "" for t in p.findall("p:run/p:t", ns))
+                              for p in paras]
+                    self.assertEqual(actual, ["가상 제목", *lines, "가상 꼬리 문단"])
+                    self.assertEqual([p.attrib["paraPrIDRef"] for p in paras],
+                                     ["0", "1", "1", "1", "2", "3", "4", "0"])
+                    # Output uses the template's uniform question character style.
+                    self.assertEqual([x.attrib["charPrIDRef"] for x in
+                                      paras[4].findall("p:run", ns)], ["2"])
+                    self.assertEqual(z.read("Contents/header.xml"),
+                                     form.read("Contents/header.xml"))
+                    self.assertEqual(z.read("Contents/content.hpf"),
+                                     form.read("Contents/content.hpf"))
+                    self.assertEqual(z.read("Preview/PrvText.txt").decode(),
+                                     "\r\n".join(actual))
+                self.assertEqual({p: p.read_bytes() for p in saved}, saved)
+                result.unlink()
+
     def test_failed_output_write_or_close_removes_only_new_incomplete_file(self):
         originals = {p: p.read_bytes() for p in (self.t, self.s)}
         real_open = Path.open
