@@ -108,6 +108,48 @@ class RefitTests(unittest.TestCase):
                 self.assertEqual({p: p.read_bytes() for p in saved}, saved)
                 result.unlink()
 
+    def test_mixed_style_warning_positions_follow_source_spine_and_blank_paragraphs(self):
+        source = self.root / "mixed.hwpx"
+        result = self.root / "mixed_refit.hwpx"
+        package = ('<package><manifest><item id="b" href="section1.xml"/>'
+                   '<item id="a" href="section0.xml"/></manifest>'
+                   '<spine><itemref idref="b"/><itemref idref="a"/></spine></package>')
+
+        def mixed(ident):
+            return (f'<p:p id="{ident}" paraPrIDRef="0" styleIDRef="0">'
+                    '<p:run charPrIDRef="0"><p:t>가상 </p:t></p:run>'
+                    '<p:run charPrIDRef="2"><p:t>강조</p:t></p:run></p:p>')
+
+        for extra in (0, 5):
+            with self.subTest(extra=extra):
+                # Section1 is first in the spine, but is written second in the ZIP.
+                fixture(source, mixed(4) + "".join(mixed(i) for i in range(5, 5+extra)),
+                        para("가상 일반", 1) + mixed(2) + para("", 3),
+                        package=package)
+                originals = (source.read_bytes(), self.t.read_bytes())
+                expected = ("원본 글자 서식이 섞인 문단 2개: 원본 문단 번호 2, 4"
+                            if not extra else
+                            "원본 글자 서식이 섞인 문단 7개: 원본 문단 번호 2, 4, 5, 6, 7 (외 2개)")
+                checks = []
+                for args in (("--check",), ("--out", self.root)):
+                    run = self.run_cli("--template", self.t, *args, source)
+                    self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                    warning = next(line[line.index("원본 글자 서식이 섞인 문단"):]
+                                   for line in run.stdout.splitlines()
+                                   if "원본 글자 서식이 섞인 문단" in line)
+                    self.assertIn(expected, warning)
+                    self.assertIn("빈 문단 포함, 문서 순서", warning)
+                    self.assertNotIn("가상 강조", warning)
+                    checks.append(warning)
+                    if args == ("--check",):
+                        self.assertFalse(result.exists())
+                self.assertEqual(checks[0], checks[1])
+                self.assertEqual(r.get_lines(result),
+                                 ["가상 일반", "가상 강조", "", "가상 강조"] +
+                                 ["가상 강조"] * extra)
+                self.assertEqual((source.read_bytes(), self.t.read_bytes()), originals)
+                result.unlink()
+
     def test_failed_output_write_or_close_removes_only_new_incomplete_file(self):
         originals = {p: p.read_bytes() for p in (self.t, self.s)}
         real_open = Path.open

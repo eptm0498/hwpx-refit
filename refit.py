@@ -185,6 +185,7 @@ def numbered_para_ids(parts):
 
 def get_lines(path, *, warnings=None):
     mixed_run_paragraphs = 0
+    mixed_run_positions = []
     if path.suffix.lower() == ".txt":
         if path.stat().st_size > MAX_XML:
             raise FormatError("텍스트 파일은 8 MiB 이하여야 합니다.")
@@ -214,6 +215,8 @@ def get_lines(path, *, warnings=None):
                                      and n.data.strip() for n in t.childNodes)}
                 if len(run_styles) > 1:
                     mixed_run_paragraphs += 1
+                    if len(mixed_run_positions) < 5:
+                        mixed_run_positions.append(len(rows) + 1)
                 rows.append(plain(p))
     else:
         raise FormatError("원본은 .hwpx 또는 UTF-8 .txt 파일이어야 합니다.")
@@ -222,7 +225,13 @@ def get_lines(path, *, warnings=None):
     if len(rows) > MAX_ROWS:
         raise FormatError("최대 20,000문단까지 처리합니다.")
     if mixed_run_paragraphs and warnings is not None:
-        warnings.append(f"   ·   원본 글자 서식이 섞인 문단 {mixed_run_paragraphs}개: 부분 강조는 옮기지 않습니다. 한글에서 확인하세요.")
+        positions = ", ".join(map(str, mixed_run_positions))
+        remaining = mixed_run_paragraphs - len(mixed_run_positions)
+        if remaining:
+            positions += f" (외 {remaining}개)"
+        warnings.append(f"   ·   원본 글자 서식이 섞인 문단 {mixed_run_paragraphs}개: "
+                        f"원본 문단 번호 {positions} (빈 문단 포함, 문서 순서). "
+                        "부분 강조는 옮기지 않습니다. 한글에서 확인하세요.")
     return rows
 
 
