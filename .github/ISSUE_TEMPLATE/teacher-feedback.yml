@@ -1,0 +1,46 @@
+name: "사용 후기 · 문제 제보"
+description: "예제나 직접 만든 양식을 써 본 결과를 알려 주세요. 오류로 실행하지 못한 경우도 환영합니다."
+title: "[사용 후기] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        여기에 작성한 내용과 GitHub 계정명은 **공개**됩니다.
+        학교·학원명, 실명, 연락처, 학생 정보, 원본 자료, 경로가 포함된 화면을 올리지 마세요.
+        문제 설명에는 가상의 문장만 사용해 주세요.
+  - type: dropdown
+    id: use
+    attributes:
+      label: 어떤 자료로 시도하셨나요?
+      options:
+        - 예제 원고와 예제 양식
+        - 직접 만든 양식과 예제 원고
+        - 직접 만든 양식과 수업용 원고
+        - 설치 또는 실행 단계에서 멈춤
+    validations:
+      required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: 어디까지 확인하셨나요?
+      options:
+        - 실행하지 못함
+        - 검사나 저장 중 멈춤
+        - 저장 없이 문단 대조까지 완료
+        - 저장 완료 후 한글에서 아직 열어 보지 않음
+        - 한글에서 열었으나 오류 또는 서식 문제 발견
+        - 한글에서 열고 본문과 서식 확인 완료
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: 실행 환경
+      placeholder: "예시  Windows 11, 한글 2024, Refit 0.1.0"
+  - type: textarea
+    id: observation
+    attributes:
+      label: 도움이 된 점이나 불편한 점을 한 가지만 알려 주세요.
+      description: "오류를 겪었다면 어떤 단계에서 예상과 달랐는지 적어 주세요. 문서는 첨부하지 마세요."
+    validations:
+      required: true

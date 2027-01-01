@@ -1,15 +1,36 @@
 # HWPX Refit 0.1.0
 
-**한 번 만든 한글 양식에 여러 문서의 본문을 옮기고 문단을 대조합니다.**
+**국어 학습지 한 번 꾸미고, 다음 원고에도 같은 서식 쓰기**
 
-Offline HWPX template tool for Korean worksheets. Reuse paragraph styles from a template, import plain Korean text from HWPX or UTF-8 files, and check the paragraph sequence after serialization. Runs on Python 3.10+ with no external packages. This is an early text-only release.
+문제는 굵게, 선지는 들여쓰고, 해설은 다른 색으로 표시하고 싶을 때 쓰는 오프라인 도구입니다. 한글에서 만든 양식을 여러 원고에 적용하고 저장 전에 원문과 문단 순서를 대조합니다.
 
-## 첫 문서 만들기
+**[최신 버전 받기](https://github.com/eptm0498/hwpx-refit/releases/latest)**　·　[처음 쓰는 선생님을 위한 안내](START-HERE.md)　·　[사용 후기 남기기](https://github.com/eptm0498/hwpx-refit/issues/new?template=teacher-feedback.yml)
+
+## 수업 자료 없이 먼저 써 보기
+
+1. [릴리스](https://github.com/eptm0498/hwpx-refit/releases)의 **HWPX-Refit-0.1.0-Windows-x64.zip** 파일을 받아 모두 풀고 `HWPX-Refit.exe`를 엽니다. Python을 따로 설치할 필요가 없습니다.
+2. **예제로 먼저 해 보기**를 누릅니다. [예제 양식](examples/lesson.hwpx)과 [독서 원고](examples/reading.txt)로 문단 9개를 확인합니다. 이 단계에서는 저장하지 않습니다.
+3. **결과 폴더**에서 빈 폴더를 고른 뒤 **변환하고 문단 대조하기**를 누릅니다. 한글로 `reading_refit.hwpx`를 열어 결과를 확인합니다.
+
+| 예제 원고 일부 | 적용되는 서식 | 문단 수 |
+|---|---|---:|
+| [독서] 도시의 나무 | 본문 · 빈 줄 포함 | 4 |
+| **1. 글의 취지에 맞는 조사 방법은?** | 문항 · 굵은 글씨 | 1 |
+| ① 정오에 나무의 높이만 잰다. | 선지 · 들여쓰기 | 2 |
+| [정답] ② | 정답과 해설 · 청록색 | 2 |
+
+**써 보신 선생님께**　한글에서 잘 열렸는지, 어떤 작업을 줄일 수 있었는지 [짧은 후기](https://github.com/eptm0498/hwpx-refit/issues/new?template=teacher-feedback.yml)를 남겨 주세요. 실행이 막힌 단계도 도움이 됩니다. GitHub 이슈는 공개되므로 실제 문서, 개인정보, 학생 자료, 화면 사진을 올리지 마세요.
+
+> **지원 범위**　일반 문단 HWPX와 UTF-8 TXT를 지원합니다. HWP, PDF, 표·그림·수식이 포함된 원고는 지원하지 않습니다. 원문의 부분 밑줄이나 강조는 보존되지 않습니다. 문단 대조 후에도 한글에서 인쇄 모양과 강조를 확인해 주세요. 프로그램은 파일이나 사용 통계를 전송하지 않습니다.
+
+**English** · Offline template conversion for Korean HWPX worksheets. Try the bundled sample before processing plain paragraphs from HWPX or UTF-8 text. The app checks text and paragraph order. Please check the page layout in Hancom Office. [Source instructions](#명령줄) use Python 3.10+ and the standard library.
+
+## 내 양식으로 바꾸기
 
 1. 한글에서 새 문서를 열고 여백과 글꼴을 지정합니다. 고정으로 남길 제목을 쓰고 줄을 바꿉니다.
 2. 다음 줄에는 `{{본문}}`만 입력합니다. 이 문단의 글자와 문단 모양이 원고에 적용됩니다. 표 칸이나 글상자 안에서는 표식을 찾지 않습니다.
 3. 파일을 `양식.hwpx`로 저장하고 한글을 닫습니다. HWP 파일은 한글에서 HWPX로 다시 저장해야 합니다.
-4. [Python 3.10 이상](https://www.python.org/downloads/)을 설치합니다. Windows에서는 압축을 푼 뒤 `Start_Windows.cmd`를 열고, 다른 운영체제에서는 `python3 refit.py`를 실행합니다. 창 모드에는 Tk가 필요합니다.
+4. Windows 배포판은 실행 파일을 엽니다. 소스에서 실행하려면 [Python 3.10 이상](https://www.python.org/downloads/)을 설치합니다. 소스 폴더에서 Windows는 `Start_Windows.cmd`를 열고, 다른 운영체제에서는 `python3 refit.py`를 실행합니다. 창 모드에는 Tk가 필요합니다.
 5. 한글에서 일반 문단으로 작성한 원본을 `reading.hwpx`로 저장하거나, TXT 예제 `examples/reading.txt`를 사용하세요. 양식과 원본을 선택하고 **저장 없이 먼저 검사**를 누릅니다. 파일별 결과를 확인한 뒤, 저장하려면 결과 폴더를 선택하고 **변환하고 문단 대조하기**를 누릅니다.
 6. 한글에서 `reading_refit.hwpx`를 엽니다. 고정 제목 다음에 원문 문단이 빈 줄까지 순서대로 있는지 확인합니다(TXT 예제는 9문단). 인쇄 전에 글꼴과 쪽 나눔도 확인합니다.
 
@@ -56,6 +77,6 @@ python3 -m unittest discover -s tests -v
 
 다음 과제는 표 안의 문단 서식 처리, 변환 전 분류 확인, 한컴오피스에서의 인쇄 결과 검증입니다. 현재 버전은 기본 문단 변환에 집중합니다.
 
-MIT License · [LICENSE](LICENSE)
-
 여러 구역으로 된 HWPX는 문서에 기록된 구역 순서대로 읽습니다. 순서 정보가 누락되거나 참조가 잘못되면 조용히 건너뛰지 않고 저장을 중단합니다. 단, 순서 목록이 없는 빈 패키지 표기는 이전 버전 호환을 위해 구역 번호 순서를 사용합니다.
+
+프로그램 [MIT](LICENSE) · 예제 양식 [Apache 2.0 및 변경 내역](examples/NOTICE.md)

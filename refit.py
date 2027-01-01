@@ -530,12 +530,18 @@ def check_batch(template, sources, output_dir=None):
             yield False, f"{source.name}   ·   {exc}"
 
 
-def window():
+def examples_dir():
+    """The editable examples travel beside the source file or portable EXE."""
+    launcher = sys.executable if getattr(sys, "frozen", False) else __file__
+    return Path(launcher).resolve().parent / "examples"
+
+
+def window(*, self_test=False):
     import tkinter as tk
     from tkinter import filedialog, ttk
 
     root = tk.Tk()
-    root.title("HWPX Refit   /   한글 양식 변환")
+    root.title("HWPX Refit 0.1.0   /   한글 양식 변환")
     root.geometry("720x560")
     root.minsize(590, 460)
     box = ttk.Frame(root, padding=24)
@@ -543,7 +549,7 @@ def window():
     box.columnconfigure(1, weight=1)
     box.rowconfigure(8, weight=1)
     ttk.Label(box, text="내 양식으로 옮기기", font=("Malgun Gothic", 18, "bold")).grid(
-        row=0, columnspan=2, sticky="w")
+        row=0, column=0, sticky="w")
     ttk.Label(box, text="양식에서 내용을 넣을 자리에 {{본문}}을 한 문단으로 넣어 주세요.\n"
               "원본은 일반 문단만 지원해요. 검사는 문단 내용·순서만 확인해요.\n"
               "익명화나 한글에서 열기·인쇄 모양은 검사하지 않아요.",
@@ -609,11 +615,46 @@ def window():
     action.grid(row=6, columnspan=2, sticky="ew", pady=(4, 10), ipady=5)
     ttk.Label(box, textvariable=status).grid(row=7, columnspan=2, sticky="w", pady=(0, 8))
     log.grid(row=8, columnspan=2, sticky="nsew")
+
+    def try_sample():
+        folder = examples_dir()
+        sample_template, sample_text = folder / "lesson.hwpx", folder / "reading.txt"
+        if not (sample_template.is_file() and sample_text.is_file()):
+            status.set("예제 파일을 찾지 못했어요. 압축을 모두 풀고 examples 폴더를 확인하세요.")
+            return
+        # A demo must never inherit a folder previously chosen for real documents.
+        choice[:] = [str(sample_template), (str(sample_text),), None]
+        for label, value in zip(labels, ("lesson.hwpx  ·  예제 양식", "reading.txt  ·  예제 원고", "새 파일을 저장할 폴더")):
+            label.set(value)
+        run(False)
+
+    demo = ttk.Button(box, text="예제로 먼저 해 보기", command=try_sample)
+    demo.grid(row=0, column=1, sticky="e")
+    if self_test:
+        import tempfile
+        root.withdraw()
+        try:
+            demo.invoke()
+            if "9문단 대조 완료" not in log.get("1.0", "end"):
+                raise RuntimeError("The packaged sample check did not pass.")
+            with tempfile.TemporaryDirectory() as tmp:
+                choice[2] = tmp
+                update_actions()
+                action.invoke()
+                rows = get_lines(Path(tmp) / "reading_refit.hwpx")
+                if rows[1:] != get_lines(examples_dir() / "reading.txt"):
+                    raise RuntimeError("The sample output changed the text.")
+        finally:
+            root.destroy()
+        return
     root.mainloop()
 
 
 def main():
-    if len(sys.argv) == 1:
+    if sys.argv[1:] == ["--self-test"]:
+        window(self_test=True)
+        return 0
+    if len(sys.argv) == 1 or getattr(sys, "frozen", False):
         window()
         return 0
     parser = argparse.ArgumentParser(description="한글 양식에 원문 문단을 순서대로 옮깁니다.")
