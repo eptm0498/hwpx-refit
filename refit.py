@@ -23,6 +23,7 @@ ZIP_READ_ERRORS = (BadZipFile, RuntimeError, EOFError, OSError, zlib.error)
 if lzma is not None:
     ZIP_READ_ERRORS += (lzma.LZMAError,)
 
+HH = "http://www.hancom.co.kr/hwpml/2011/head"
 HP = "http://www.hancom.co.kr/hwpml/2011/paragraph"
 HS = "http://www.hancom.co.kr/hwpml/2011/section"
 MIME = b"application/hwp+zip"
@@ -183,9 +184,48 @@ def numbered_para_ids(parts):
                    for h in p.getElementsByTagNameNS("*", "heading"))}
 
 
+def underline_styles(header):
+    """Resolve explicit bottom-underline settings in the source header only.
+
+    Unknown/missing/ambiguous definitions are not treated as no underline.
+    """
+    styles = {}
+    for prop in header.getElementsByTagNameNS(HH, "charPr"):
+        ident = prop.getAttribute("id")
+        if not ident:
+            continue
+        under = [c for c in elements(prop)
+                 if c.namespaceURI == HH and c.localName == "underline"]
+        kind = under[0].getAttribute("type") if len(under) == 1 else ""
+        value = {"BOTTOM": True, "NONE": False, "TOP": False}.get(kind)
+        styles[ident] = None if ident in styles else value
+    return styles
+
+
+def underline_spans(p, styles):
+    """Return confirmed bottom-underline and unknown half-open Unicode spans."""
+    spans = {True: [], None: []}
+    offset = 0
+    for t in text_nodes(p):
+        length = sum(len(n.data) for n in t.childNodes
+                     if n.nodeType in (Node.TEXT_NODE, Node.CDATA_SECTION_NODE))
+        end = offset + length
+        state = styles.get(t.parentNode.getAttribute("charPrIDRef"))
+        if length and state in spans:
+            ranges = spans[state]
+            if ranges and ranges[-1][1] == offset:
+                ranges[-1] = (ranges[-1][0], end)
+            else:
+                ranges.append((offset, end))
+        offset = end
+    return spans[True], spans[None]
+
+
 def get_lines(path, *, warnings=None):
     mixed_run_paragraphs = 0
     mixed_run_positions = []
+    underlined_count = unknown_count = 0
+    underline_positions = []
     if path.suffix.lower() == ".txt":
         if path.stat().st_size > MAX_XML:
             raise FormatError("텍스트 파일은 8 MiB 이하여야 합니다.")
@@ -200,6 +240,7 @@ def get_lines(path, *, warnings=None):
     elif path.suffix.lower() == ".hwpx":
         parts = read_package(load(path))
         numbered = numbered_para_ids(parts)
+        styles = underline_styles(xml(parts["Contents/header.xml"]))
         rows = []
         for name in sections(parts):
             for p in paragraphs(xml(parts[name])):
@@ -217,6 +258,15 @@ def get_lines(path, *, warnings=None):
                     mixed_run_paragraphs += 1
                     if len(mixed_run_positions) < 5:
                         mixed_run_positions.append(len(rows) + 1)
+                if warnings is not None:
+                    spans, unknown = underline_spans(p, styles)
+                    if spans:
+                        underlined_count += 1
+                        # Report at most five spans across the document.
+                        for start, end in spans[:max(0, 5 - len(underline_positions))]:
+                            underline_positions.append(f"{len(rows) + 1}문단 {start + 1}~{end}자")
+                    if unknown:
+                        unknown_count += 1
                 rows.append(plain(p))
     else:
         raise FormatError("원본은 .hwpx 또는 UTF-8 .txt 파일이어야 합니다.")
@@ -232,6 +282,13 @@ def get_lines(path, *, warnings=None):
         warnings.append(f"   ·   원본 글자 서식이 섞인 문단 {mixed_run_paragraphs}개: "
                         f"원본 문단 번호 {positions} (빈 문단 포함, 문서 순서). "
                         "부분 강조는 옮기지 않습니다. 한글에서 확인하세요.")
+    if warnings is not None and underlined_count:
+        warnings.append(f"   ·   원본 아래 밑줄이 확인된 문단 {underlined_count}개: "
+                        f"처음 최대 5개 구간 {', '.join(underline_positions)} "
+                        "(빈 문단 포함, 유니코드 문자 위치). 밑줄은 옮기지 않습니다.")
+    if warnings is not None and unknown_count:
+        warnings.append(f"   ·   원본 밑줄 설정을 판독할 수 없는 문단 {unknown_count}개: "
+                        "누락·불명확한 글자 서식 참조. 밑줄이 없다는 뜻이 아닙니다.")
     return rows
 
 

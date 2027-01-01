@@ -108,6 +108,62 @@ class RefitTests(unittest.TestCase):
                 self.assertEqual({p: p.read_bytes() for p in saved}, saved)
                 result.unlink()
 
+    def test_source_bottom_underline_positions_and_unknown_references(self):
+        header = (f'<hh:head xmlns:hh="{r.HH}"><hh:refList><hh:charProperties>'
+                  '<hh:charPr id="0"><hh:underline type="NONE"/></hh:charPr>'
+                  '<hh:charPr id="7"><hh:underline type="BOTTOM"/></hh:charPr>'
+                  '<hh:charPr id="8"><hh:underline type="BOTTOM"/></hh:charPr>'
+                  '<hh:charPr id="9"><hh:underline type="TOP"/></hh:charPr>'
+                  '<hh:charPr id="3"><hh:underline type="BOTTOM"/></hh:charPr>'
+                  '<hh:charPr id="3"><hh:underline type="NONE"/></hh:charPr>'
+                  '</hh:charProperties></hh:refList></hh:head>')
+        template_header = header.replace('id="7"><hh:underline type="BOTTOM"',
+                                         'id="7"><hh:underline type="NONE"')
+        source = self.root / "underline.hwpx"
+        output = self.root / "underline_refit.hwpx"
+        prefix, marked = "복도 끝에서 ", "불빛이 한 번 깜박였다"
+        explanation = "→ 횟수를 제한하는 표현은 한 번이다."
+        def runs(*chunks):
+            return ('<p:p id="1" paraPrIDRef="0">' +
+                    ''.join(f'<p:run charPrIDRef="{style}"><p:t>{escape(text)}</p:t></p:run>'
+                            for style, text in chunks) + '</p:p>')
+        body = (runs((0, prefix), (7, marked[:4]), (8, marked[4:]), (0, ".")) +
+                para(explanation, ident=2) + para(marked, ident=3) +
+                para("", ident=4) + runs((7, marked)) +
+                runs((42, "미확인"), (3, "중복"), (9, "위 선")) +
+                runs((0, marked), (7, "🙂"), (0, marked)))
+        fixture(source, body, header=header)
+        fixture(self.t, para(r.BODY, style=7), header=template_header)
+        original = source.read_bytes(), self.t.read_bytes()
+        styles = r.underline_styles(r.xml(header.encode()))
+        self.assertEqual(styles, {"0": False, "7": True, "8": True,
+                                  "9": False, "3": None})
+        parts = r.read_package(source.read_bytes())
+        paragraphs = r.paragraphs(r.xml(parts["Contents/section0.xml"]))
+        self.assertEqual(r.underline_spans(paragraphs[0], styles),
+                         ([(len(prefix), len(prefix) + len(marked))], []))
+        self.assertEqual(r.underline_spans(paragraphs[2], styles), ([], []))
+        self.assertEqual(r.underline_spans(paragraphs[4], styles), ([(0, len(marked))], []))
+        self.assertEqual(r.underline_spans(paragraphs[5], styles), ([], [(0, 5)]))
+        self.assertEqual(r.underline_spans(paragraphs[6], styles),
+                         ([(len(marked), len(marked) + 1)], []))
+        for args in (("--check",), ("--out", self.root)):
+            cli = self.run_cli("--template", self.t, *args, source)
+            self.assertEqual(cli.returncode, 0, cli.stdout + cli.stderr)
+            self.assertIn("원본 아래 밑줄이 확인된 문단 3개", cli.stdout)
+            self.assertIn(f"1문단 {len(prefix)+1}~{len(prefix)+len(marked)}자", cli.stdout)
+            self.assertIn(f"5문단 1~{len(marked)}자", cli.stdout)
+            self.assertIn("원본 밑줄 설정을 판독할 수 없는 문단 1개", cli.stdout)
+            self.assertIn("밑줄은 옮기지 않습니다", cli.stdout)
+            self.assertNotIn(marked, cli.stdout)
+            if args == ("--check",):
+                self.assertFalse(output.exists())
+        self.assertEqual(r.get_lines(output), [prefix + marked + ".", explanation,
+                         marked, "", marked, "미확인중복위 선", marked + "🙂" + marked])
+        self.assertEqual(r.read_package(output.read_bytes())["Contents/header.xml"],
+                         template_header.encode())
+        self.assertEqual((source.read_bytes(), self.t.read_bytes()), original)
+
     def test_mixed_style_warning_positions_follow_source_spine_and_blank_paragraphs(self):
         source = self.root / "mixed.hwpx"
         result = self.root / "mixed_refit.hwpx"
