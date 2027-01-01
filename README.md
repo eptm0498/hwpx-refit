@@ -4,7 +4,9 @@
 
 문제는 굵게, 선지는 들여쓰고, 해설은 다른 색으로 표시하고 싶을 때 쓰는 오프라인 도구입니다. 한글에서 만든 양식을 여러 원고에 적용하고 저장 전에 원문과 문단 순서를 대조합니다.
 
-**[최신 버전 받기](https://github.com/eptm0498/hwpx-refit/releases/latest)**　·　[처음 쓰는 선생님을 위한 안내](START-HERE.md)　·　[사용 후기 남기기](https://github.com/eptm0498/hwpx-refit/issues/new?template=teacher-feedback.yml)
+**[Windows용 ZIP 바로 받기 · 0.1.0](https://github.com/eptm0498/hwpx-refit/releases/download/v0.1.0/HWPX-Refit-0.1.0-Windows-x64.zip)**　·　[처음 쓰는 선생님을 위한 안내](START-HERE.md)　·　[한 줄 후기 남기기](https://github.com/eptm0498/hwpx-refit/issues/1)
+
+Windows 64비트용입니다. 코드 서명이 없어 게시자 경고가 표시될 수 있습니다. [릴리스 설명과 SHA-256 확인](https://github.com/eptm0498/hwpx-refit/releases/tag/v0.1.0)
 
 ## 수업 자료 없이 먼저 써 보기
 
@@ -19,7 +21,7 @@
 | ① 정오에 나무의 높이만 잰다. | 선지 · 들여쓰기 | 2 |
 | [정답] ② | 정답과 해설 · 청록색 | 2 |
 
-**써 보신 선생님께**　한글에서 잘 열렸는지, 어떤 작업을 줄일 수 있었는지 [짧은 후기](https://github.com/eptm0498/hwpx-refit/issues/new?template=teacher-feedback.yml)를 남겨 주세요. 실행이 막힌 단계도 도움이 됩니다. GitHub 이슈는 공개되므로 실제 문서, 개인정보, 학생 자료, 화면 사진을 올리지 마세요.
+**써 보신 선생님께**　[한 줄 후기](https://github.com/eptm0498/hwpx-refit/issues/1)에 한글 버전과 예제가 잘 열렸는지를 댓글로 알려 주세요. 실제 수업에서 줄어든 작업이나 실행이 막힌 단계는 [상세 후기·문제 제보 양식](https://github.com/eptm0498/hwpx-refit/issues/new?template=teacher-feedback.yml)으로 남기실 수 있습니다. GitHub 이슈는 공개되므로 실제 문서, 개인정보, 학생 자료, 화면 사진을 올리지 마세요.
 
 > **지원 범위**　일반 문단 HWPX와 UTF-8 TXT를 지원합니다. HWP, PDF, 표·그림·수식이 포함된 원고는 지원하지 않습니다. 원문의 부분 밑줄이나 강조는 보존되지 않습니다. 문단 대조 후에도 한글에서 인쇄 모양과 강조를 확인해 주세요. 프로그램은 파일이나 사용 통계를 전송하지 않습니다.
 
