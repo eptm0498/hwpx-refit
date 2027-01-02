@@ -164,6 +164,60 @@ class RefitTests(unittest.TestCase):
                          template_header.encode())
         self.assertEqual((source.read_bytes(), self.t.read_bytes()), original)
 
+    def test_output_underline_comparison_uses_template_header_and_inserted_range(self):
+        def header(bottom, normal):
+            return (f'<h:head xmlns:h="{r.HH}"><h:refList><h:charProperties>'
+                    f'<h:charPr id="{bottom}"><h:underline type="BOTTOM"/></h:charPr>'
+                    f'<h:charPr id="{normal}"><h:underline type="NONE"/></h:charPr>'
+                    '</h:charProperties></h:refList></h:head>')
+
+        def runs(ident, *chunks):
+            return (f'<p:p id="{ident}" paraPrIDRef="0">' +
+                    ''.join(f'<p:run charPrIDRef="{style}"><p:t>{escape(text)}</p:t></p:run>'
+                            for style, text in chunks) + '</p:p>')
+
+        source = self.root / "underline-diff.hwpx"
+        output = self.root / "underline-diff_refit.hwpx"
+        phrase = "불빛이 한 번 깜박였다"
+        explanation = "→ 횟수를 제한하는 표현은 한 번이다."
+        # ID 7 denotes a bottom line in the source but no line in the template.
+        # The output must resolve references using the template's own header.
+        fixture(source,
+                runs(1, (8, "복도 끝에서 "), (7, phrase), (8, ".")) +
+                para(explanation, 2, 8) +
+                para("1. " + phrase, 3, 8) +
+                runs(4, (8, "2. "), (7, phrase), (8, "를 찾으시오.")) +
+                para("3. " + phrase, 5, 7),
+                para("판독 불가", 6, 42) +
+                para("[해설] 원문 밑줄 확인", 7, 7) + para("", 8, 8),
+                header=header(7, 8))
+        fixture(self.t, para("가상 제목", 10, 8) +
+                para(r.BODY, 11, 7) + para("{{문항}}", 12, 8) +
+                para("{{해설}}", 13, 99) + para("가상 꼬리", 14, 8),
+                header=header(8, 7))
+        originals = source.read_bytes(), self.t.read_bytes()
+        expected = ("출력 XML 아래 밑줄 비교: 위치 일치 1문단, 누락 1문단 (원본 1번), "
+                    "추가 2문단 (원본 3, 4번), 판독 불가 2문단 (원본 6, 7번)")
+        for args in (("--check",), ("--out", self.root)):
+            run = self.run_cli("--template", self.t, *args, source)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn(expected, run.stdout)
+            self.assertIn("한글 렌더링 검사는 아닙니다", run.stdout)
+            self.assertNotIn(phrase, run.stdout)
+            if args == ("--check",):
+                self.assertFalse(output.exists())
+        self.assertEqual(r.get_lines(output), ["가상 제목", *r.get_lines(source), "가상 꼬리"])
+        self.assertEqual(r.read_package(output.read_bytes())["Contents/header.xml"],
+                         header(8, 7).encode())
+        self.assertEqual((source.read_bytes(), self.t.read_bytes()), originals)
+
+    def test_underline_interval_changes_at_different_positions(self):
+        self.assertTrue(r.has_uncovered([(2, 4)], [(3, 5)]))
+        self.assertTrue(r.has_uncovered([(3, 5)], [(2, 4)]))
+        self.assertFalse(r.has_uncovered([(2, 4), (6, 7)], [(0, 8)]))
+        self.assertFalse(r.has_uncovered([], [(0, 8)]))
+        self.assertTrue(r.has_uncovered([(0, 8)], []))
+
     def test_mixed_style_warning_positions_follow_source_spine_and_blank_paragraphs(self):
         source = self.root / "mixed.hwpx"
         result = self.root / "mixed_refit.hwpx"

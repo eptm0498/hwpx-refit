@@ -221,7 +221,50 @@ def underline_spans(p, styles):
     return spans[True], spans[None]
 
 
-def get_lines(path, *, warnings=None):
+def has_uncovered(spans, covering):
+    """Whether an ordered half-open range contains text outside covering."""
+    j = 0
+    for start, end in spans:
+        while j < len(covering) and covering[j][1] <= start:
+            j += 1
+        if j == len(covering) or covering[j][0] > start or covering[j][1] < end:
+            return True
+    return False
+
+
+def compare_underline_records(source_records, output_paragraphs, styles):
+    """Report XML bottom-underline changes, not rendered appearance."""
+    lost, added, unknown = [], [], []
+    matched = 0
+    for index, ((before, before_unknown), paragraph) in enumerate(
+            zip(source_records, output_paragraphs), 1):
+        after, after_unknown = underline_spans(paragraph, styles)
+        if before_unknown or after_unknown:
+            unknown.append(index)
+            continue
+        missing = has_uncovered(before, after)
+        extra = has_uncovered(after, before)
+        if missing:
+            lost.append(index)
+        if extra:
+            added.append(index)
+        if before and not missing and not extra:
+            matched += 1
+
+    def brief(label, positions):
+        first = ", ".join(map(str, positions[:5]))
+        return f"{label} {len(positions)}문단" + (f" (원본 {first}번)" if first else "")
+
+    if not (lost or added or unknown or matched):
+        return None
+    return ("   ·   출력 XML 아래 밑줄 비교: " + ", ".join((
+        f"위치 일치 {matched}문단", brief("누락", lost), brief("추가", added),
+        brief("판독 불가", unknown))) +
+        ". 누락·추가는 같은 문단에서 함께 발생할 수 있습니다. "
+        "판독 불가는 비교하지 않았으며, 한글 렌더링 검사는 아닙니다.")
+
+
+def get_lines(path, *, warnings=None, underline_records=None):
     mixed_run_paragraphs = 0
     mixed_run_positions = []
     underlined_count = unknown_count = 0
@@ -258,8 +301,10 @@ def get_lines(path, *, warnings=None):
                     mixed_run_paragraphs += 1
                     if len(mixed_run_positions) < 5:
                         mixed_run_positions.append(len(rows) + 1)
-                if warnings is not None:
+                if warnings is not None or underline_records is not None:
                     spans, unknown = underline_spans(p, styles)
+                    if underline_records is not None:
+                        underline_records.append((spans, unknown))
                     if spans:
                         underlined_count += 1
                         # Report at most five spans across the document.
@@ -409,7 +454,7 @@ def fill(parts, lines):
     if fallback:
         summary += "   ·   표식 없음 → 본문 대체: " + ", ".join(
             f"{token[2:-2]} {fallback[token]}문단" for token in MARKS if fallback[token])
-    return name, expected, summary
+    return name, expected, summary, offset
 
 
 PREVIEW_IMAGE_WARNING = "   ·   양식 미리보기 그림이 남아 있습니다. 공유 전에 확인하세요."
@@ -424,9 +469,10 @@ def build_result(template, source, *, warnings=None):
     if template.samefile(source):
         raise FormatError("양식 파일이 원본에도 선택되었습니다. 양식을 제외하고 원본만 선택해 주세요.")
     source_warnings = []
-    lines = get_lines(source, warnings=source_warnings)
+    underline_records = [] if warnings is not None and source.suffix.lower() == ".hwpx" else None
+    lines = get_lines(source, warnings=source_warnings, underline_records=underline_records)
     parts = read_package(load(template))
-    name, expected, style_summary = fill(parts, lines)
+    name, expected, style_summary, offset = fill(parts, lines)
     buffer = io.BytesIO()
     with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as z:
         z.writestr("mimetype", parts["mimetype"], compress_type=ZIP_STORED)
@@ -435,11 +481,18 @@ def build_result(template, source, *, warnings=None):
                 z.writestr(key, data)
     result = buffer.getvalue()
     verified = read_package(result)
-    if [plain(p) for p in paragraphs(xml(verified[name]))] != expected:
+    output_paragraphs = paragraphs(xml(verified[name]))
+    if [plain(p) for p in output_paragraphs] != expected:
         raise FormatError("변환 전후의 문단 내용이나 순서가 다릅니다. 저장을 중단했습니다.")
     if warnings is not None:
         warnings.append(style_summary)
         warnings.extend(source_warnings)
+        if underline_records is not None:
+            summary = compare_underline_records(
+                underline_records, output_paragraphs[offset:offset + len(lines)],
+                underline_styles(xml(verified["Contents/header.xml"])))
+            if summary:
+                warnings.append(summary)
         if "Preview/PrvImage.png" in verified:
             warnings.append(PREVIEW_IMAGE_WARNING)
     return result, len(lines)
